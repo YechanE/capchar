@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.venv_from_other_pc/
+.pytest_cache/
+
+# 측정 기록 (실행마다 쌓이고 용량이 큼: 실험 데이터는 따로 보관)
+runs/
+
+# OS / 편집기
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

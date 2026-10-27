@@ -1,0 +1,78 @@
+# capchar 설정 (main.py가 읽음). 단위: m, N, s. 값은 계획서 기본값이며 실제 장비에서 확인 후 바꿀 것.
+
+ur:
+  ip: 192.168.10.2
+  freq: 500            # UR5e 500, CB3 125
+  watchdog_hz: 20
+  tcp: [-0.05, 0, 0.06, 0, 0, 0]  # 플랜지 → 압자 끝. 펜던트 TCP "hexsenbig"과 같게 (X −50 mm, Z 60 mm)
+  payload_kg: 0.35
+  cog: [0, 0, 0.045]
+
+rft:
+  port: COM3           # Windows
+  port_linux: /dev/ttyUSB0   # Ubuntu. 장치가 여럿이면 ls -l /dev/serial/by-id/ 의 고정 이름을 쓰는 편이 안전
+  baud: 921600
+  press_sign: -1       # 압자를 손으로 눌렀을 때 Fz가 음수면 -1, 양수면 +1
+  rate_hz: 200
+
+cap:
+  port: COM7           # 실제 Cap 수신 클래스는 아직 없음 (MCU 출력 형식 확인 후 추가)
+  port_linux: /dev/ttyACM0   # Ubuntu (MCU에 따라 ttyUSB1일 수 있음)
+  baud: 115200
+
+sensor:
+  pitch_mm: 6.0
+  n: 4
+
+safety:
+  f_stop: 6.0
+  f_lat: 2.0
+  t_max: 0.15
+  dfdt_max: 200.0
+  stale_s: 0.1         # 데이터 끊김 정지 [s]. 0.02는 PC 지연(20–54 ms)으로 헛정지. 2 mm/s에서 0.2 mm 더 들어감
+  overload_mask: 255
+  d_max: 0.0015
+
+motion:
+  z_safe: 0.005
+  z_near: 0.001
+  v_travel: 0.05
+  v_near: 0.01
+  v_probe: 0.001
+  v_teach_probe: 0.0005
+  f_contact: 0.3        # 실제 RFT 잡음 σ 0.15 N, 최대 0.4 N → 0.3 N을 30 ms 계속 넘어야 접촉
+  contact_hold_s: 0.03
+  max_probe_travel: null  # 접촉을 찾으며 내려갈 최대 거리 [m] (측정). null = 닿을 때까지. GUI Teach 탭 'Max descent'로도 바꿈
+  max_teach_travel: null  # 티칭 프로빙도 같음
+  kp: 0.0004
+  v_force_max: 0.002
+  bias_settle_s: 0.3
+
+protocol:
+  force_steps: [0.5, 1.0, 2.0, 3.0]
+  hold_s: 3.0
+  ramp_Nps: 1.0
+  release_hold_s: 0.3
+  repeats: 1
+  contact_search: true  # false: 접촉을 찾지 않고 티칭한 표면에서 press_depth 아래까지 곧장 눌러 유지 (힘 단계 안 씀). GUI Teach 탭에서 켬/끔
+  press_depth: 0.0003   # [m] contact_search false일 때. safety.d_max보다 깊으면 시작 거부
+
+gui:
+  dry_run_offset: 0.005
+  jog_speed: 0.005
+  draw_spacing_mm: 1.0
+
+# 대기 중에도 힘 한계 감시 (프리드라이브·티치펜던트 조그 중 충돌 대비). 끊김 감시는 움직일 때만.
+watch_idle: true
+
+# 로봇 좌표 ↔ 로드셀 시각 맞추기 (core/sync.py). 실측 후 넣는다: RFT USB 지연, RTDE 지연 [s]
+sync:
+  rft_latency_s: 0.0
+  robot_latency_s: 0.0
+
+# CSV 기록 (GUI의 'CSV LOGGING' 막대). root: 기본 저장 폴더 (이 폴더 기준 상대 경로도 됨). GUI에서 고르면 그 값을 기억한다.
+# autostart: true면 프로그램을 켜자마자 기록 시작, false면 Start logging을 누를 때부터.
+logging:
+  root: runs
+  name: session
+  autostart: false

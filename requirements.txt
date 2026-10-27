@@ -1,0 +1,10 @@
+pyserial>=3.5
+ur_rtde>=1.6        # 실제 로봇 연결용. 가짜 장치 시험에는 필요 없음
+numpy
+scipy
+pandas
+pyyaml
+matplotlib          # analysis.report 그림 (Anaconda에는 들어 있음)
+PyOpenGL==3.1.7      # 오른쪽 패널의 3D 로봇 (pyqtgraph.opengl). 없으면 2D만
+PySide6==6.7.3      # 6.12는 Anaconda 3.12 venv에서 QtCore DLL 로드 실패 (오래된 VC 런타임과 충돌)
+pyqtgraph>=0.13,<0.14   # 0.14는 numpy>=1.25를 요구해 numpy 2를 끌어오고, Anaconda의 scipy·pandas(numpy 1.x용)를 깨뜨림

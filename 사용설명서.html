@@ -1,0 +1,651 @@
+<title>CapChar 사용 설명서</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: 넓은 화면은 왼쪽 고정 목차 + 오른쪽 본문(약 46em), 좁은 화면은 한 단. 단계 번호는 실제 작업 순서. */
+:root {
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --ink: #18212b;
+  --muted: #586472;
+  --line: #d9dfe6;
+  --accent: #1c58b5;
+  --accent-soft: #e5edf9;
+  --warn: #a8501b;
+  --warn-soft: #fbefe6;
+  --stop: #c42b2b;
+  --stop-soft: #fbe9e9;
+  --ok: #2b7a4b;
+  --ok-soft: #e6f3eb;
+  --code-bg: #eef1f5;
+  --font-body: "IBM Plex Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", Consolas, "D2Coding", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11161c; --surface: #181f27; --ink: #e3e8ee; --muted: #9aa6b3; --line: #2b3542;
+    --accent: #7aa7f0; --accent-soft: #1d2a3d; --warn: #e79a62; --warn-soft: #33241a;
+    --stop: #f07a7a; --stop-soft: #3a1f21; --ok: #74c597; --ok-soft: #1b2e23; --code-bg: #1f2731;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11161c; --surface: #181f27; --ink: #e3e8ee; --muted: #9aa6b3; --line: #2b3542;
+  --accent: #7aa7f0; --accent-soft: #1d2a3d; --warn: #e79a62; --warn-soft: #33241a;
+  --stop: #f07a7a; --stop-soft: #3a1f21; --ok: #74c597; --ok-soft: #1b2e23; --code-bg: #1f2731;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.75;
+  word-break: keep-all; overflow-wrap: anywhere;
+}
+.wrap {
+  max-width: 1180px; margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+  display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 48px; align-items: start;
+}
+nav.toc {
+  position: sticky; top: calc(env(safe-area-inset-top, 0px) + 24px);
+  font-size: 14px; line-height: 1.5;
+}
+nav.toc .label { font-size: 12px; letter-spacing: .08em; color: var(--muted); font-weight: 600; margin-bottom: 10px; }
+nav.toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; counter-reset: t; }
+nav.toc a {
+  display: block; padding: 5px 10px; border-radius: 6px; color: var(--ink); text-decoration: none;
+}
+nav.toc a:hover { background: var(--accent-soft); color: var(--accent); }
+nav.toc a:focus-visible, a:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+main { min-width: 0; max-width: 46em; }
+header.top { display: grid; gap: 10px; padding-bottom: 28px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+header.top .eyebrow { font-size: 13px; letter-spacing: .08em; color: var(--accent); font-weight: 600; }
+h1 { font-size: clamp(28px, 4vw, 38px); line-height: 1.25; margin: 0; text-wrap: balance; font-weight: 700; }
+header.top p { margin: 0; color: var(--muted); }
+section { padding-top: 44px; scroll-margin-top: 16px; }
+h2 {
+  font-size: 23px; line-height: 1.35; margin: 0 0 14px; text-wrap: balance;
+  display: flex; gap: 12px; align-items: baseline;
+}
+h2 .n {
+  font-family: var(--font-mono); font-size: 14px; font-weight: 600; color: var(--accent);
+  background: var(--accent-soft); border-radius: 6px; padding: 2px 8px; flex: none;
+}
+h3 { font-size: 18px; margin: 26px 0 8px; }
+p { margin: 0 0 12px; }
+ol.steps, ul.plain { margin: 0 0 14px; padding-left: 1.4em; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+ol.steps > li::marker { font-family: var(--font-mono); color: var(--accent); font-weight: 600; }
+.ui {
+  font-family: var(--font-body); font-weight: 600; font-size: .92em;
+  border: 1px solid var(--line); border-bottom-width: 2px; background: var(--surface);
+  border-radius: 6px; padding: 0 6px; white-space: nowrap;
+}
+code, .mono { font-family: var(--font-mono); font-size: .9em; background: var(--code-bg); border-radius: 4px; padding: 1px 5px; }
+.cmd {
+  display: flex; gap: 8px; align-items: stretch; margin: 6px 0 14px;
+  background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+}
+.cmd pre { margin: 0; padding: 10px 12px; overflow-x: auto; flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 14px; line-height: 1.55; }
+.cmd button {
+  flex: none; border: 0; border-left: 1px solid var(--line); background: transparent; color: var(--accent);
+  font: 600 13px var(--font-body); padding: 0 14px; cursor: pointer; border-radius: 0 8px 8px 0;
+}
+.cmd button:hover { background: var(--accent-soft); }
+.note { border-radius: 8px; padding: 12px 16px; margin: 12px 0 16px; border: 1px solid; }
+.note strong:first-child { display: block; margin-bottom: 2px; }
+.note.info { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 25%, transparent); }
+.note.warn { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+.note.warn strong:first-child { color: var(--warn); }
+.note.stop { background: var(--stop-soft); border-color: color-mix(in srgb, var(--stop) 30%, transparent); }
+.note.stop strong:first-child { color: var(--stop); }
+.note.ok { background: var(--ok-soft); border-color: color-mix(in srgb, var(--ok) 30%, transparent); }
+.note.ok strong:first-child { color: var(--ok); }
+.note p:last-child, .note ul:last-child { margin-bottom: 0; }
+.table-wrap { overflow-x: auto; margin: 8px 0 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; line-height: 1.55; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 13px; color: var(--muted); font-weight: 600; background: var(--bg); white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; font-family: var(--font-mono); font-size: 13.5px; }
+td .mono { white-space: normal; }
+.check { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 8px; }
+.check li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 8px; align-items: start; }
+.check li::before {
+  content: ""; width: 16px; height: 16px; margin-top: 6px; border: 2px solid var(--accent); border-radius: 4px;
+}
+.screen {
+  display: grid; grid-template-columns: 1fr 1.2fr 1.2fr 1.1fr; gap: 8px; margin: 10px 0 18px;
+  font-size: 13.5px; line-height: 1.45;
+}
+.screen .bar { grid-column: 1 / -1; }
+.screen > div { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+.screen b { display: block; color: var(--accent); font-size: 12.5px; letter-spacing: .04em; margin-bottom: 4px; }
+.flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0 16px; font-size: 14px; }
+.flow span { background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 3px 12px; }
+.flow i { color: var(--muted); font-style: normal; }
+figure { margin: 10px 0 22px; }
+figure img { display: block; width: 100%; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+figure.narrow { max-width: 420px; }
+figure figcaption { font-size: 13.5px; color: var(--muted); margin-top: 6px; line-height: 1.55; }
+.figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; align-items: start; margin: 10px 0 18px; }
+.figs figure { margin: 0; }
+footer { margin-top: 56px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13.5px; }
+@media (max-width: 860px) {
+  .wrap { grid-template-columns: minmax(0, 1fr); gap: 20px; padding-block: 24px 64px; }
+  nav.toc { position: static; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  nav.toc ol { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .screen { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+</style>
+
+<div class="wrap">
+<nav class="toc" aria-label="목차">
+  <div class="label">목차</div>
+  <ol>
+    <li><a href="#overview">한눈에 보기</a></li>
+    <li><a href="#prep">시작 전 준비</a></li>
+    <li><a href="#launch">프로그램 켜기</a></li>
+    <li><a href="#screen">화면 구성</a></li>
+    <li><a href="#first">첫 동작 확인</a></li>
+    <li><a href="#logging">CSV 기록 켜기</a></li>
+    <li><a href="#teach">센서 위치 알려 주기</a></li>
+    <li><a href="#path">측정 순서 정하기</a></li>
+    <li><a href="#protocol">누르는 힘 정하기</a></li>
+    <li><a href="#check">공중에서 미리 확인</a></li>
+    <li><a href="#run">측정 실행</a></li>
+    <li><a href="#stop">정지 · 복구 · 이어하기</a></li>
+    <li><a href="#results">결과 파일과 분석</a></li>
+    <li><a href="#safety">안전 한계</a></li>
+    <li><a href="#trouble">오류가 날 때</a></li>
+    <li><a href="#config">설정 파일</a></li>
+    <li><a href="#ubuntu">Ubuntu에서 쓰기</a></li>
+  </ol>
+</nav>
+
+<main>
+<header class="top">
+  <div class="eyebrow">UR5e · Robotous RFT · 4×4 정전용량 촉각 센서</div>
+  <h1>CapChar 사용 설명서</h1>
+  <p>로봇 압자로 촉각 센서의 탁셀 16개를 차례로 누르면서 로드셀 힘, 로봇 위치, 정전용량을 같이 기록하는 프로그램입니다. 처음 쓰는 사람이 위에서부터 순서대로 따라 하면 되도록 썼습니다.</p>
+</header>
+
+<section id="overview">
+  <h2><span class="n">00</span>한눈에 보기</h2>
+  <p>한 번 측정하는 흐름은 다음과 같습니다.</p>
+  <div class="flow">
+    <span>준비</span><i>→</i><span>프로그램 켜기</span><i>→</i><span>조그로 동작 확인</span><i>→</i><span>기록 켜기</span><i>→</i><span>센서 위치 알려 주기</span><i>→</i><span>순서·힘 정하기</span><i>→</i><span>공중에서 미리 돌기</span><i>→</i><span>측정</span><i>→</i><span>기록 끄기·분석</span>
+  </div>
+  <p>탁셀 하나를 잴 때 로봇은 이렇게 움직입니다.</p>
+  <ol class="steps">
+    <li>탁셀 위 <b>5 mm</b>로 이동합니다.</li>
+    <li>잠깐 멈춰 로드셀 영점(바이어스)을 다시 잡습니다.</li>
+    <li>위 <b>1 mm</b>까지 빠르게, 그다음 <b>1 mm/s</b>로 천천히 내려가며 접촉을 찾습니다. 얼마나 내려갈지는 Teach 탭 <span class="ui">Max descent</span>로 정합니다. 기본은 제한 없음(닿을 때까지)입니다. 힘이 <b>0.3 N을 30 ms 동안 계속</b> 넘으면 접촉으로 봅니다.</li>
+    <li>정한 힘 단계(예: 0.5 → 1 → 2 → 3 N)마다 <b>1 N/s</b>로 힘을 올리고 <b>3초</b> 유지합니다.</li>
+    <li>힘을 0으로 풀고 0.3초 기다린 뒤 다시 5 mm 위로 올라갑니다.</li>
+  </ol>
+  <p>Teach 탭 <span class="ui">Contact search</span>의 <span class="ui">On</span>을 끄면 3–5 대신 이렇게 움직입니다: 티칭한 표면에서 <b>정한 깊이(Press depth)</b>만큼 아래까지 1 mm/s로 곧장 내려가 <b>Hold per step</b> 동안 머문 뒤, 1 mm 위로 올라와 0.3초 기다리고 5 mm 위로 올라갑니다. 접촉을 찾지도, 힘을 맞추지도 않고 경로 순서대로 같은 깊이만 누릅니다. <a href="#search-off">자세히</a></p>
+</section>
+
+<section id="prep">
+  <h2><span class="n">01</span>시작 전 준비</h2>
+  <h3>연결</h3>
+  <div class="table-wrap"><table>
+    <tr><th>장치</th><th>연결</th><th>이 PC에서 확인한 값</th></tr>
+    <tr><td>로봇 (UR5e)</td><td>이더넷 케이블로 PC와 직접 연결</td><td class="num">로봇 192.168.10.2<br>PC 192.168.10.100</td></tr>
+    <tr><td>로드셀 (RFT)</td><td>USB 직렬 변환기 (FTDI)</td><td class="num">COM3, 921600 baud, 200 Hz</td></tr>
+    <tr><td>Cap 측정 보드</td><td>아직 실제 수신 기능 없음</td><td>실제 장비 모드에서는 Cap 그래프가 비어 있습니다</td></tr>
+  </table></div>
+  <p>Ubuntu PC라면 로드셀 포트가 <code>COM3</code> 대신 <code>/dev/ttyUSB0</code> 같은 이름이고, 처음 한 번 <a href="#ubuntu">Ubuntu에서 쓰기</a>의 준비가 필요합니다.</p>
+
+  <h3>티치펜던트에서</h3>
+  <ul class="check">
+    <li><span>로봇이 켜져 있고 브레이크가 풀린 <b>Normal</b> 상태인지 확인합니다.</span></li>
+    <li><span>오른쪽 위 모드를 <b>Remote</b>로 바꿉니다. <b>Local</b>이면 PC가 로봇을 움직일 수 없습니다.</span></li>
+    <li><span>Installation → TCP가 <b>hexsenbig</b>(X −50 mm, Y 0, Z 60 mm, 회전 0)인지 봅니다. 프로그램도 같은 값을 씁니다.</span></li>
+    <li><span>Move 화면의 Feature를 <b>Base</b>로 둡니다. 이 로봇은 <b>View</b>에서 X·Y는 프로그램과 같고 <b>Z만 약 400 mm 낮게</b> 보였습니다(관절 값으로 계산해 비교).</span></li>
+  </ul>
+
+  <h3>작업 공간에서</h3>
+  <ul class="check">
+    <li><span>센서가 로봇 바닥면 위에 단단히 고정돼 있는지 확인합니다.</span></li>
+    <li><span>압자 끝이 센서에서 충분히 떨어져(수 cm) 있게 둡니다.</span></li>
+    <li><span><b>하드웨어 비상정지 버튼</b>을 손에 들고 시작합니다. 화면의 STOP은 PC가 멈추면 눌리지 않습니다.</span></li>
+  </ul>
+</section>
+
+<section id="launch">
+  <h2><span class="n">02</span>프로그램 켜기</h2>
+  <p>탐색기에서 <code>04_capchar</code> 폴더를 열고, 주소창에 <code>cmd</code>를 입력해 명령 창을 띄웁니다. 그 창에서 아래 중 하나를 실행합니다.</p>
+  <p><b>실제 장비</b>로 켜기:</p>
+  <div class="cmd"><pre>run_gui.bat --hardware</pre><button type="button" data-copy>복사</button></div>
+  <p><b>가짜 장치(시뮬레이션)</b>로 연습하기. 로봇과 로드셀 없이 전체 흐름을 해 볼 수 있습니다:</p>
+  <div class="cmd"><pre>run_gui.bat</pre><button type="button" data-copy>복사</button></div>
+  <div class="note info">
+    <strong>Ubuntu에서는</strong>
+    <p>파일에서 <code>04_capchar</code> 폴더를 열고, 빈 곳을 오른쪽 클릭해 <b>터미널에서 열기</b>를 누른 뒤 실행합니다. 처음이면 <a href="#ubuntu">Ubuntu에서 쓰기</a>의 준비부터 합니다.</p>
+    <p>실제 장비:</p>
+    <div class="cmd"><pre>./run_gui.sh --hardware</pre><button type="button" data-copy>복사</button></div>
+    <p>가짜 장치(시뮬레이션):</p>
+    <div class="cmd" style="margin-bottom:0"><pre>./run_gui.sh</pre><button type="button" data-copy>복사</button></div>
+  </div>
+  <div class="note info">
+    <strong>모드 확인</strong>
+    <p>화면 맨 위 노란 칩이 <span class="ui">SIMULATION</span>이면 가짜 장치, <span class="ui">HARDWARE</span>면 실제 장비입니다. 아무 옵션 없이 켜면 항상 시뮬레이션입니다.</p>
+  </div>
+  <p>화면이 작으면(예: 1920×1080 모니터를 125 %로 쓰는 이 PC, 실제 1536×816) 창이 화면 가득 열리고, 각 칸의 폭이 화면에 맞게 정해집니다. 창을 더 작게 줄이면 잘리지 않고 그 칸에 스크롤 막대가 생깁니다.</p>
+  <p>켜는 데 몇 초 걸립니다. 로봇에 닿지 않으면 약 20초 뒤 <code>Could not start devices</code> 창이 뜹니다. <a href="#trouble">오류가 날 때</a>를 보세요.</p>
+  <p>설정 파일(<code>config.yaml</code>)을 고쳤으면 프로그램을 <b>닫았다가 다시 켜야</b> 적용됩니다.</p>
+</section>
+
+<section id="screen">
+  <h2><span class="n">03</span>화면 구성</h2>
+  <div class="screen">
+    <div class="bar"><b>맨 위 막대</b>모드 · <span class="mono">Logging</span> 기록 상태 · <span class="mono">Robot</span> · <span class="mono">Load cell</span> · <span class="mono">Cap</span> · <span class="mono">Frame</span>(센서 좌표계) · 실행 상태 · 빨간 <b style="display:inline;color:var(--stop)">STOP</b> (키보드 Space)</div>
+    <div><b>왼쪽</b>Live: 지금 누르는 힘, 로봇 좌표<br>탭: <span class="mono">Move</span> 조그·자세 맞추기 · <span class="mono">Teach</span> 센서 위치 · <span class="mono">Points</span> 위치 저장 · <span class="mono">Safety</span> 안전 한계</div>
+    <div><b>가운데</b>Path: 4×4 탁셀 그림과 측정 순서<br>Protocol: 힘 단계, 유지 시간, 반복 횟수</div>
+    <div><b>오른쪽</b>Signals: 최근 10초 힘·Cap 그래프<br>Run: Start · Dry run · Pause · Abort · Recover · Resume<br>Event log: 일어난 일 기록</div>
+    <div><b>맨 오른쪽 패널</b>Robot: 움직이는 로봇 3D (또는 위 · 옆 2D)<br>Safety limits: 지금 걸린 한계와 현재 값, 로봇 제어기 상태</div>
+  </div>
+<figure><a href="guide_img/12_robot3d_full.png" target="_blank" rel="noopener"><img src="guide_img/12_robot3d_full.png" alt="켜자마자 보이는 전체 화면. 맨 오른쪽이 Robot &amp; limits 패널입니다. 이 캡처는 시뮬레이션 모드라 맨 위 칩이 SIMULATION입니다. 실제 장비 모드는 HARDWARE로 보이고, 가짜 장치 전용 버튼(Fill with simulated rough positions, Safety 탭의 Simulation tests)은 없습니다. 이미지를 누르면 크게 보입니다." loading="lazy"></a><figcaption>켜자마자 보이는 전체 화면. 맨 오른쪽이 Robot &amp; limits 패널입니다. 이 캡처는 시뮬레이션 모드라 맨 위 칩이 SIMULATION입니다. 실제 장비 모드는 HARDWARE로 보이고, 가짜 장치 전용 버튼(Fill with simulated rough positions, Safety 탭의 Simulation tests)은 없습니다. 이미지를 누르면 크게 보입니다.</figcaption></figure>
+  <p>칩 색은 초록이 정상, 주황이 아직 준비 안 됨, 빨강이 문제입니다. <span class="mono">Frame · not taught</span>는 아직 센서 위치를 알려 주지 않았다는 뜻입니다.</p>
+
+  <h3>맨 오른쪽 Robot &amp; limits 패널</h3>
+  <p>로봇이 지금 어떤 자세인지와, 어떤 안전 한계가 걸려 있는지를 늘 보여 줍니다. 패널 제목 막대를 끌어 창의 왼쪽이나 오른쪽에 붙일 수 있습니다. 따로 떼어 낸 창으로는 만들 수 없습니다 (3D 그림이 깨지기 때문). 로봇 그림과 아래 한계 표 사이의 가로 막대를 끌면 둘의 높이를 바꿀 수 있고, 한계 표는 그 안에서 스크롤됩니다.</p>
+  <ul class="plain">
+    <li><b>3D 로봇</b>: Universal Robots의 UR5e 모델(MuJoCo Menagerie, BSD-3)을 로봇이 보내는 관절 값으로 실시간으로 움직입니다. 주황 막대가 압자, 빨간 점이 압자 끝(TCP), 초록 사각형과 점이 티칭한 센서와 탁셀 16개, 바닥 회색 격자가 베이스 높이(z = 0, 10 cm 칸), 빨강·초록·파랑 선이 베이스 X·Y·Z 축입니다.</li>
+    <li><b>마우스</b>: 왼쪽 버튼으로 끌면 돌리기, 휠로 확대·축소, 가운데 버튼으로 끌면 옮기기.</li>
+    <li><span class="ui">Whole</span> / <span class="ui">Close-up</span>: 로봇 전체를 보거나, 압자 끝을 따라가며 가까이에서 봅니다. 확대하면 압자가 어느 탁셀 위에 있는지 보입니다.</li>
+    <li><span class="ui">3D</span> / <span class="ui">2D</span>: 2D는 위(x–y)와 옆(x–z)에서 본 선 그림입니다. 3D가 느리거나 보이지 않는 PC에서는 2D를 쓰세요(그래픽 드라이버 문제면 3D 버튼이 꺼져 있습니다).</li>
+    <li><span class="ui">Scan robot boundary</span>: 로봇 자체 안전 설정(펜던트 Installation → Safety의 안전 평면, 툴 위치 제한)은 PC에서 직접 읽을 수 없어서, 60 mm 격자 위치마다 로봇에게 "여기 가도 돼?"를 물어봅니다. 로봇은 움직이지 않으며 몇 초에서 십여 초 걸립니다. 지금 압자 높이의 수평면과 지금 y 위치의 수직면을 지금 압자 각도로 묻습니다.
+      <ul class="plain" style="margin-top:4px">
+        <li>3D: <b>빨간 점 = 허용 영역의 가장자리</b> (그 바깥은 막혔거나 팔이 닿지 않음)</li>
+        <li>2D: 칸마다 <b>초록 = 허용, 빨강 = 막힘 또는 팔이 닿지 않음</b></li>
+      </ul>
+      펜던트 안전 설정이나 압자 각도를 바꾼 뒤에는 다시 누르세요.</li>
+    <li><b>Safety limits</b>: 왼쪽 열이 지금 값, 오른쪽 열이 한계입니다. 한계의 80 %를 넘으면 주황, 넘으면 빨강으로 바뀝니다. Safety 탭이나 Max descent를 바꾸면 바로 반영됩니다. Motion의 <span class="ui">Run press</span> 줄은 측정 방식입니다: <span class="mono">contact search → force steps</span>(기본) 또는 접촉 탐색을 끈 때 주황 <span class="mono">to 0.30 mm depth, no search</span>.</li>
+    <li><b>Robot controller</b>: 로봇 모드(Running이면 정상), 안전 모드(Normal / Reduced / Protective stop …), 펜던트 속도 슬라이더, PC 제어 스크립트가 돌고 있는지(running / stopped)를 보여 줍니다. 속도 슬라이더가 100 %가 아니면 주황으로 표시되고 그만큼 느리게 움직입니다.</li>
+  </ul>
+  <div class="figs">
+<figure><a href="guide_img/13_robot3d.png" target="_blank" rel="noopener"><img src="guide_img/13_robot3d.png" alt="3D 로봇 (Whole). 시뮬레이션에서 3열과 4열 사이에 가상 경계를 두고 Scan robot boundary를 누른 모습입니다. 빨간 점이 허용 영역의 가장자리이고, x 약 0.4 m에서 세로로 늘어선 점이 그 경계입니다. 아래가 Safety limits 표입니다." loading="lazy"></a><figcaption>3D 로봇 (Whole). 시뮬레이션에서 3열과 4열 사이에 가상 경계를 두고 Scan robot boundary를 누른 모습입니다. 빨간 점이 허용 영역의 가장자리이고, x 약 0.4 m에서 세로로 늘어선 점이 그 경계입니다. 아래가 Safety limits 표입니다.</figcaption></figure>
+<figure><a href="guide_img/14_robot3d_close.png" target="_blank" rel="noopener"><img src="guide_img/14_robot3d_close.png" alt="Close-up. 플랜지, 압자(주황), 압자 끝(빨강), 센서와 탁셀(초록)이 같이 보입니다." loading="lazy"></a><figcaption>Close-up. 플랜지, 압자(주황), 압자 끝(빨강), 센서와 탁셀(초록)이 같이 보입니다.</figcaption></figure>
+<figure><a href="guide_img/11_limits.png" target="_blank" rel="noopener"><img src="guide_img/11_limits.png" alt="2D로 바꾼 모습 (Close-up). 위에서 본 탁셀 16개와 경계 스캔 칸이 mm 단위로 보입니다." loading="lazy"></a><figcaption>2D로 바꾼 모습 (Close-up). 위에서 본 탁셀 16개와 경계 스캔 칸이 mm 단위로 보입니다.</figcaption></figure>
+  </div>
+</section>
+
+<section id="first">
+  <h2><span class="n">04</span>첫 동작 확인 (매번 켤 때)</h2>
+  <p>측정 전에 공중에서 로봇이 명령대로 움직이고, 정지와 복구가 되는지 봅니다.</p>
+  <ol class="steps">
+    <li>왼쪽 <span class="ui">Live</span>의 <i>press force</i>가 0 근처(±0.2 N)에서 흔들리는지 봅니다. 이 정도 흔들림은 로드셀 잡음입니다.</li>
+    <li><span class="ui">Move</span> 탭 → <span class="ui">Base frame</span> → 가운데 칸에 <code>1 mm</code> → <span class="ui">+Z</span>를 한 번 누릅니다. 로봇이 위로 1 mm 올라가야 합니다.</li>
+    <li>키보드 <b>Space</b>(또는 <span class="ui">STOP</span>)를 누릅니다. 상태가 <span class="mono">E-STOP</span>으로 바뀌고 로봇이 보호정지됩니다.</li>
+    <li>오른쪽 <span class="ui">Recover</span>를 누르고 확인합니다. 보호정지를 풀고 표면 반대쪽으로 2 mm 물러납니다.</li>
+  </ol>
+  <div class="note warn">
+    <strong>조그 방향</strong>
+    <p><span class="ui">Base frame</span>의 ±X, ±Y, ±Z는 로봇 <b>Base</b> 좌표 방향입니다. 펜던트와 비교할 때는 Feature를 Base로 두세요. View로 두면 이 로봇에서는 Z가 약 400 mm 다르게 보입니다.</p>
+  </div>
+<figure class="narrow"><a href="guide_img/02_move.png" target="_blank" rel="noopener"><img src="guide_img/02_move.png" alt="Move 탭. 위 JOG에서 Base frame / Sensor frame과 이동 거리(1 mm)를 고르고 ±X ±Y ±Z를 누릅니다. 아래 ALIGN TOOL이 자세 맞추기와 지금 기울기 표시입니다." loading="lazy"></a><figcaption>Move 탭. 위 JOG에서 Base frame / Sensor frame과 이동 거리(1 mm)를 고르고 ±X ±Y ±Z를 누릅니다. 아래 ALIGN TOOL이 자세 맞추기와 지금 기울기 표시입니다.</figcaption></figure>
+  <h3>압자 자세 맞추기 (Move 탭 아래 Align tool)</h3>
+  <ul class="plain">
+    <li><span class="ui">Vertical to robot base</span>: 압자를 바닥에 수직(베이스 −Z)으로 세웁니다. 처음 설치할 때 씁니다.</li>
+    <li><span class="ui">Normal to sensor surface</span>: 센서 표면에 수직으로, 압자 X를 탁셀 1→4 방향으로 맞춥니다. 센서 위치를 알려 준 뒤에만 됩니다.</li>
+    <li>둘 다 압자 끝 위치는 그대로 두고 자세만 돌립니다. 접촉 중이면 거부합니다. 회전 각 제한은 없으니 크게 돌 때는 케이블을 보세요.</li>
+    <li>압자가 플랜지 축에서 50 mm 옆에 있어서, 돌릴 때 손목과 플랜지가 크게 움직입니다.</li>
+  </ul>
+</section>
+
+<section id="logging">
+  <h2><span class="n">05</span>CSV 기록 켜기</h2>
+  <ol class="steps">
+    <li>맨 위 <span class="ui">CSV LOGGING</span> 막대의 <span class="ui">Save to</span>에 저장 폴더를 넣거나 <span class="ui">Browse…</span>로 고릅니다. 기본은 <code>04_capchar\runs</code>입니다.</li>
+    <li><span class="ui">Name</span>에 오늘 실험 이름을 적습니다. 예: <code>sensorA_trial1</code></li>
+    <li><span class="ui">Start logging</span>을 누릅니다. <code>날짜_시각_이름</code> 폴더가 새로 생기고, 머리 막대에 <span class="mono">Logging · on</span>이 뜹니다.</li>
+    <li>측정이 끝나면 <span class="ui">Stop logging</span>을 누릅니다. 로드셀 샘플마다 로봇 자세를 붙인 <code>sync.csv</code>를 만드는 데 몇 초 걸립니다. "Saved · sync.csv N rows"가 뜨면 끝입니다.</li>
+  </ol>
+  <p>기록이 꺼진 상태에서 <span class="ui">Start</span>나 <span class="ui">Dry run</span>을 누르면 먼저 묻습니다. <b>Yes</b>는 기록을 켜고 실행, <b>No</b>는 기록 없이 실행, <b>Cancel</b>은 취소입니다.</p>
+</section>
+
+<section id="teach">
+  <h2><span class="n">06</span>센서 위치 알려 주기 (티칭)</h2>
+  <p>프로그램이 탁셀 16개가 로봇 좌표로 어디 있는지 알아야 측정할 수 있습니다. 방법은 두 가지입니다. 센서가 로봇 바닥면과 평행하게 놓여 있으면 <b>방법 A</b>가 간단합니다.</p>
+
+  <h3>방법 A. 탁셀 1만 알려 주기 (권장)</h3>
+  <ol class="steps">
+    <li>펜던트 프리드라이브나 <span class="ui">Move</span> 탭 조그로 압자 끝을 <b>탁셀 1 중심 위 2–3 mm</b>에 맞춥니다.</li>
+    <li><span class="ui">Teach</span> 탭 → 맨 위 카드의 <span class="ui">Record P1</span>을 누릅니다. 옆에 좌표가 표시됩니다.</li>
+    <li>아래 <span class="ui">Teach from taxel 1 only</span> 카드의 <span class="ui">Row 1 → 4 along</span>에서 탁셀 1→4가 놓인 방향을 고릅니다.
+      <ul class="plain" style="margin-top:6px">
+        <li><code>+X</code> <code>−X</code> <code>+Y</code> <code>−Y</code>: 로봇 Base 좌표 축 방향 (펜던트 Feature = Base 기준)</li>
+        <li><code>Tool X</code>: 압자의 지금 X축 방향. 툴을 탁셀 줄 방향으로 돌려 놓았을 때 씁니다.</li>
+      </ul>
+    </li>
+    <li>탁셀 13의 위치를 확인합니다. 위에서 볼 때 행 방향을 <b>반시계로 90°</b> 돌린 쪽(+X를 고르면 +Y 쪽)이 기본입니다. 반대쪽이면 <span class="ui">Flip column direction (1 → 13)</span>을 켭니다.</li>
+    <li><span class="ui">Probe P1 and build frame</span>을 누릅니다. 로봇이 탁셀 1을 천천히(0.5 mm/s) 눌러 높이를 재고, 나머지 탁셀을 설계 피치 <b>6 mm</b> 간격으로 놓습니다.</li>
+  </ol>
+
+<figure class="narrow"><a href="guide_img/03_teach.png" target="_blank" rel="noopener"><img src="guide_img/03_teach.png" alt="Teach 탭. 위 TEACH POINTS 카드가 세 점 방법(방법 B), 아래 TEACH FROM TAXEL 1 ONLY 카드가 한 점 방법(방법 A)입니다. Record P1을 누르면 옆에 좌표(mm)가 표시됩니다." loading="lazy"></a><figcaption>Teach 탭. 위 TEACH POINTS 카드가 세 점 방법(방법 B), 아래 TEACH FROM TAXEL 1 ONLY 카드가 한 점 방법(방법 A)입니다. Record P1을 누르면 옆에 좌표(mm)가 표시됩니다.</figcaption></figure>
+  <h3>내려가는 깊이 정하기 (Contact search)</h3>
+  <p>티칭 프로빙과 측정 때 접촉을 찾으며 <b>최대 몇 mm까지 내려갈지</b> 정합니다. Teach 탭에서 아래로 스크롤하면 <span class="ui">Contact search</span> 카드가 있습니다. 카드 오른쪽 위 <span class="ui">On</span>이 켜져 있을 때(기본)의 이야기입니다. 끄는 방법은 <a href="#search-off">아래</a>에 있습니다.</p>
+  <ol class="steps">
+    <li><span class="ui">Max descent</span> 칸에 mm 값을 넣고 Enter를 누르거나 다른 칸을 누릅니다. 아래 상태줄에 <span class="mono">Contact search: 5.0 mm</span>처럼 뜨면 적용된 것입니다.</li>
+    <li><code>0</code>을 넣으면 <span class="mono">No limit</span>으로 표시되고, 닿을 때까지 내려갑니다.</li>
+    <li>넣은 값은 기억했다가 다음에 켤 때 다시 씁니다.</li>
+  </ol>
+  <ul class="plain">
+    <li><b>티칭</b>: Record P1–P3로 기록한 높이에서부터 잰 거리입니다. 탁셀 위 3 mm에서 시작한다면 4–5 mm면 충분합니다.</li>
+    <li><b>측정</b>: 티칭한 표면 위 1 mm에서부터 잰 거리입니다. 2–3 mm면 충분합니다.</li>
+    <li>그 안에 닿지 않으면 그 작업을 멈추고 <span class="mono">No contact after … mm</span>를 띄웁니다. 좌표계가 틀렸을 때 엉뚱한 곳을 계속 내려가지 않게 하려면 값을 넣어 두는 편이 안전합니다.</li>
+  </ul>
+<figure class="narrow"><a href="guide_img/03b_search.png" target="_blank" rel="noopener"><img src="guide_img/03b_search.png" alt="Teach 탭 Contact search 카드. On이 켜져 있고 Max descent에 5.0 mm를 넣은 모습" loading="lazy"></a><figcaption>Teach 탭 아래쪽 CONTACT SEARCH 카드. On이 켜져 있고 Max descent에 5.0 mm를 넣은 모습입니다. 켜져 있을 때 Press depth는 회색(쓰지 않음)입니다.</figcaption></figure>
+
+  <h3 id="search-off">접촉 탐색 끄기: 정해진 깊이만 누르기</h3>
+  <p>접촉을 찾지 않고 <b>탁셀마다 같은 깊이만큼만</b> 눌러 경로 순서대로 돌고 싶을 때 씁니다. 힘 제어가 없으므로 누르는 힘은 그 자리의 표면 높이와 센서 강성으로 정해집니다.</p>
+  <ol class="steps">
+    <li>먼저 평소처럼 티칭합니다. 티칭 자동 프로빙은 켬 · 끔과 상관없이 <b>늘 접촉을 찾습니다</b>(표면 높이를 재는 방법이라). 이렇게 잰 표면이 깊이의 기준(0 mm)이 됩니다.</li>
+    <li><span class="ui">Contact search</span> 카드 오른쪽 위 <span class="ui">On</span>의 체크를 풉니다.</li>
+    <li><span class="ui">Press depth</span>에 <b>표면에서 몇 mm 아래까지 누를지</b> 넣습니다(예: <code>0.30</code>). 0이면 티칭한 표면에 딱 닿는 높이입니다.</li>
+    <li>가운데 <span class="ui">Protocol</span> 카드 머리에 <span class="mono">no contact search · 0.30 mm deep</span>이 뜨고, Force steps와 Ramp는 쓰지 않으므로 회색이 됩니다. <span class="ui">Hold per step</span>이 그 깊이에서 머무는 시간, <span class="ui">Hold after release</span>가 올라온 뒤 기다리는 시간, <span class="ui">Repeats</span>가 반복 횟수입니다.</li>
+    <li><span class="ui">Check reachability</span> → <span class="ui">Dry run +5 mm</span> → <span class="ui">▶ Start</span>. 탁셀마다: 5 mm 위 → 영점 → 1 mm 위 → <b>1 mm/s로 Press depth까지</b> → 유지 → 1 mm 위 → 5 mm 위 → 다음 점.</li>
+  </ol>
+  <div class="figs">
+<figure class="narrow"><a href="guide_img/03c_search_off.png" target="_blank" rel="noopener"><img src="guide_img/03c_search_off.png" alt="Contact search 카드에서 On을 끄고 Press depth에 0.30 mm를 넣은 모습. 아래 설명이 끈 때의 동작으로 바뀝니다." loading="lazy"></a><figcaption>On을 끄고 Press depth에 0.30 mm를 넣은 모습. 아래 설명이 끈 때의 동작으로 바뀝니다.</figcaption></figure>
+<figure class="narrow"><a href="guide_img/08b_protocol_off.png" target="_blank" rel="noopener"><img src="guide_img/08b_protocol_off.png" alt="접촉 탐색을 끈 때의 Protocol 카드. 머리에 no contact search · 0.30 mm deep이 뜨고 Force steps는 not used, Ramp는 회색입니다." loading="lazy"></a><figcaption>끈 때의 Protocol 카드. 머리에 <span class="mono">no contact search · 0.30 mm deep</span>, Force steps는 not used, Ramp는 회색입니다.</figcaption></figure>
+  </div>
+  <div class="note warn">
+    <strong>끈 상태에서 알아 둘 것</strong>
+    <p>· Press depth가 Safety 탭의 <b>압입 깊이 한계(기본 1.5 mm)</b>보다 깊으면 시작하지 않습니다. 더 깊이 누르려면 한계부터 올리세요.<br>
+    · 힘 · 횡력 · 힘 상승률 한계는 그대로 켜져 있어, 생각보다 세게 눌리면 로봇이 멈춥니다. 처음에는 얕게(0.1–0.2 mm) 시작해 그래프의 힘을 보고 늘리세요.<br>
+    · 깊이는 <b>티칭한 표면 기준</b>입니다. <b>한 점 티칭</b>은 센서가 바닥과 평행하다고 보므로, 센서가 기울어 있으면 높은 쪽 탁셀이 더 깊이 눌립니다. 이 모드에서는 <b>세 점 티칭</b>을 권합니다.<br>
+    · 켬 · 끔과 Press depth는 기억했다가 다음에 켤 때 그대로 씁니다. 오른쪽 패널 Safety limits의 <span class="ui">Run press</span> 줄에도 지금 방식이 보입니다.</p>
+  </div>
+
+  <h3>방법 B. 탁셀 1 · 4 · 13 세 점 알려 주기</h3>
+  <p>센서가 기울어져 있거나 회전 방향을 정확히 모를 때 씁니다.</p>
+  <ol class="steps">
+    <li>압자를 탁셀 1 위 2–3 mm에 맞추고 <span class="ui">Record P1</span>을 누릅니다.</li>
+    <li>탁셀 4 위에서 <span class="ui">Record P2</span>, 탁셀 13 위에서 <span class="ui">Record P3</span>을 누릅니다.</li>
+    <li><span class="ui">Auto-probe and build frame</span>을 누르면 세 점을 차례로 눌러 좌표계를 만듭니다.</li>
+  </ol>
+  <p>세 점을 맞출 때의 수평 오차가 그대로 탁셀 위치 오차가 됩니다. ±0.1 mm로 맞추면 끝 탁셀 오차가 약 0.1–0.2 mm입니다.</p>
+
+  <h3>결과 확인</h3>
+  <p><span class="ui">Sensor frame</span> 카드에 기울기, 피치, 두 축 사이 각이 나옵니다. 경고가 있으면 빨간 글로 표시됩니다. 머리 막대가 <span class="mono">Frame · taught</span>로 바뀝니다.</p>
+<figure><a href="guide_img/04_taught.png" target="_blank" rel="noopener"><img src="guide_img/04_taught.png" alt="티칭이 끝난 화면. 머리 막대가 Frame · taught로 바뀌고, 왼쪽 Live에 센서 좌표(Sensor mm)와 ALIGN TOOL의 기울기·요 각이 표시됩니다. 가운데 그림의 번호가 측정 순서입니다." loading="lazy"></a><figcaption>티칭이 끝난 화면. 머리 막대가 Frame · taught로 바뀌고, 왼쪽 Live에 센서 좌표(Sensor mm)와 ALIGN TOOL의 기울기·요 각이 표시됩니다. 가운데 그림의 번호가 측정 순서입니다.</figcaption></figure>
+  <div class="note stop">
+    <strong>티칭이 이상하면 측정하지 마세요</strong>
+    <p>측정 중 <code>Indentation depth</code>나 <code>No contact</code> 정지가 나면 대부분 좌표계가 틀린 것입니다. 다시 티칭한 뒤 반드시 <a href="#check">공중에서 미리 확인</a>부터 하세요.</p>
+  </div>
+</section>
+
+<section id="path">
+  <h2><span class="n">07</span>측정 순서 정하기 (Path)</h2>
+  <p>가운데 4×4 그림에 측정 순서가 번호로 표시됩니다. 원하는 방법 하나를 쓰면 됩니다.</p>
+  <div class="table-wrap"><table>
+    <tr><th>방법</th><th>쓰는 법</th></tr>
+    <tr><td><span class="ui">Raster</span> · <span class="ui">Serpentine</span> · <span class="ui">Random</span></td><td>정해진 순서. Raster는 줄마다 왼쪽부터, Serpentine은 지그재그, Random은 무작위</td></tr>
+    <tr><td><span class="ui">Click</span></td><td>그림에서 탁셀을 누르는 순서대로</td></tr>
+    <tr><td>순서 입력 + <span class="ui">Apply</span></td><td><code>1-4, 8-5, 9-12, 16-13</code>처럼 번호와 범위를 적음</td></tr>
+    <tr><td><span class="ui">Draw</span></td><td>그림 위에 끌어서 그리면 <i>Draw spacing</i>(기본 1 mm) 간격으로 점을 찍음. 탁셀 사이도 잴 수 있음</td></tr>
+    <tr><td><span class="ui">Import…</span></td><td><code>taxel</code> 열, 또는 <code>u_mm,v_mm</code> 열(탁셀 1 중심 기준 mm)이 있는 파일</td></tr>
+    <tr><td>Points 탭 <span class="ui">Use as path</span></td><td>저장해 둔 위치들을 그 순서대로 경로로 씀</td></tr>
+  </table></div>
+<figure class="narrow"><a href="guide_img/05_points.png" target="_blank" rel="noopener"><img src="guide_img/05_points.png" alt="Points 탭. Save current로 지금 위치를 저장하고, 표에서 고른 뒤 Move to selected로 그 위치로 가거나 Use as path로 측정 경로로 씁니다. Start recording은 이동 궤적을 trace_NN.csv로 남깁니다." loading="lazy"></a><figcaption>Points 탭. Save current로 지금 위치를 저장하고, 표에서 고른 뒤 Move to selected로 그 위치로 가거나 Use as path로 측정 경로로 씁니다. Start recording은 이동 궤적을 trace_NN.csv로 남깁니다.</figcaption></figure>
+  <p><span class="ui">▶ Preview</span>를 누르면 그림에서 순서대로 재생해 보여 줍니다. <span class="ui">Export…</span>로 경로를 CSV로 저장해 두면 다음에 <span class="ui">Import…</span>로 다시 쓸 수 있습니다.</p>
+</section>
+
+<section id="protocol">
+  <h2><span class="n">08</span>누르는 힘 정하기 (Protocol)</h2>
+  <div class="table-wrap"><table>
+    <tr><th>칸</th><th>뜻</th><th>기본값</th></tr>
+    <tr><td>Force steps N</td><td>차례로 누를 목표 힘. <span class="ui">+ Step</span>으로 추가, <span class="ui">− Remove</span>로 삭제</td><td class="num">0.5, 1, 2, 3</td></tr>
+    <tr><td>Hold per step</td><td>각 힘에서 유지하는 시간</td><td class="num">3.00 s</td></tr>
+    <tr><td>Ramp</td><td>힘을 올리고 내리는 빠르기</td><td class="num">1.00 N/s</td></tr>
+    <tr><td>Hold after release</td><td>힘을 0으로 푼 뒤 기다리는 시간</td><td class="num">0.30 s</td></tr>
+    <tr><td>Repeats</td><td>경로 전체를 반복하는 횟수</td><td class="num">1 ×</td></tr>
+  </table></div>
+  <ul class="plain">
+    <li><b>히스테리시스</b>를 보려면 내려가는 단계도 넣습니다. 예: <code>0.5, 1, 2, 1, 0.5</code></li>
+    <li><b>반복성</b>은 Repeats가 2 이상이어야 계산됩니다.</li>
+    <li>목표 힘은 정지 한계(<a href="#safety">안전 한계</a>의 누르는 힘 6 N)보다 충분히 낮게 둡니다.</li>
+    <li>Teach 탭에서 접촉 탐색을 끄면 힘 단계 대신 <b>정한 깊이</b>로 누릅니다. 이때 Force steps · Ramp는 쓰지 않고 카드 머리에 <span class="mono">no contact search</span>가 뜹니다(<a href="#search-off">접촉 탐색 끄기</a>).</li>
+  </ul>
+</section>
+
+<section id="check">
+  <h2><span class="n">09</span>공중에서 미리 확인</h2>
+  <ol class="steps">
+    <li><span class="ui">▶ Preview</span>: 그림에서 순서가 맞는지 봅니다.</li>
+    <li><span class="ui">Check reachability</span>: 모든 점이 로봇 안전 설정 안인지 로봇에게 물어봅니다. 안 되는 점은 그림에 <b style="color:var(--stop)">빨간색</b>으로 표시됩니다.</li>
+    <li><span class="ui">Dry run  +5 mm</span>: 센서를 누르지 않고, 탁셀 위 <b>10 mm</b> 높이로 경로 전체를 한 번 돕니다. 압자가 실제 탁셀 위를 지나는지 눈으로 확인합니다.</li>
+  </ol>
+  <div class="note warn">
+    <strong>첫 이동에서 손목이 돌 수 있습니다</strong>
+    <p>측정 자세는 압자 X를 탁셀 1→4 방향으로 맞춥니다. 티칭할 때의 압자 방향과 많이 다르면 첫 이동에서 손목이 크게 돕니다. Dry run에서 먼저 보이니 케이블 걸림을 확인하세요.</p>
+  </div>
+</section>
+
+<section id="run">
+  <h2><span class="n">10</span>측정 실행</h2>
+  <ol class="steps">
+    <li>오른쪽 <span class="ui">▶ Start</span>를 누릅니다. 도달할 수 없는 점이 있으면 움직이기 전에 거부하고 빨간색으로 표시합니다.</li>
+    <li>진행 중에는 그림에 지금 탁셀(주황)과 끝난 탁셀(초록), 압자 위치가 표시됩니다. 그래프에서 힘이 계단 모양으로 올라가는지 봅니다.</li>
+    <li><span class="ui">Pause</span>: 지금 탁셀을 끝내고 5 mm 위에서 멈춥니다. 다시 누르면 이어서 잽니다.</li>
+    <li><span class="ui">Abort</span>: 지금 탁셀을 끝내고 측정을 끝냅니다. 비상정지가 아닙니다.</li>
+  </ol>
+<figure><a href="guide_img/07_running.png" target="_blank" rel="noopener"><img src="guide_img/07_running.png" alt="측정 중. 맨 위 CSV LOGGING 막대에 기록 시간과 행 수, 가운데 그림에 끝난 탁셀(초록)·지금 탁셀(주황)과 압자 위치(빨간 십자), 오른쪽 그래프에 계단 모양 힘(0.5 → 1 → 2 N)과 Cap 변화, 아래 EVENT LOG에 접촉 높이(h_um)와 단계가 나옵니다. 캡처용으로 유지 시간을 짧게 했습니다." loading="lazy"></a><figcaption>측정 중. 맨 위 CSV LOGGING 막대에 기록 시간과 행 수, 가운데 그림에 끝난 탁셀(초록)·지금 탁셀(주황)과 압자 위치(빨간 십자), 오른쪽 그래프에 계단 모양 힘(0.5 → 1 → 2 N)과 Cap 변화, 아래 EVENT LOG에 접촉 높이(h_um)와 단계가 나옵니다. 캡처용으로 유지 시간을 짧게 했습니다.</figcaption></figure>
+  <div class="note stop">
+    <strong>측정 중에 창을 닫지 마세요</strong>
+    <p>작업 중에 창을 닫으면 로드셀을 끊기 전에 로봇을 E-STOP으로 세웁니다(<code>Program closed during a job</code>). 다음에 켜기 전에 펜던트에서 보호정지를 풀어야 합니다. 일시정지 중에 닫으면 측정만 중단합니다.</p>
+  </div>
+</section>
+
+<section id="stop">
+  <h2><span class="n">11</span>정지 · 복구 · 이어하기</h2>
+  <p>정지는 세 가지 경로로 일어납니다.</p>
+  <ul class="plain">
+    <li><b>STOP 버튼 또는 Space</b>: 사용자가 직접</li>
+    <li><b>안전 한계 초과</b>: 로드셀 값이 한계를 넘으면 자동 (아래 <a href="#safety">안전 한계</a>)</li>
+    <li><b>하드웨어 비상정지 버튼</b>: 이때는 버튼을 풀고 펜던트에서 해제한 뒤 Recover</li>
+  </ul>
+  <p>정지 뒤 순서:</p>
+  <ol class="steps">
+    <li>상태줄과 Event log에서 <b>정지 이유</b>를 읽습니다.</li>
+    <li>원인을 없앱니다. 예: 압자가 미끄러졌으면 위치를 확인합니다.</li>
+    <li><span class="ui">Recover</span>: 보호정지를 풀고, 로봇 제어 스크립트를 다시 올리고, 표면 반대쪽으로 <b>2 mm</b> 물러납니다. 눌린 채 멈췄어도 물러나는 동안은 지금 힘 + 0.3 N까지 허용합니다. 물러나는데 힘이 오히려 커지면 다시 정지합니다.</li>
+    <li><span class="ui">Resume run</span>: 끝낸 탁셀은 건너뛰고 중단된 탁셀부터 다시 잽니다.</li>
+  </ol>
+<figure><a href="guide_img/08_estop.png" target="_blank" rel="noopener"><img src="guide_img/08_estop.png" alt="STOP(Space)을 누른 직후. 상태가 E-STOP으로 바뀌고 Recover 버튼이 켜집니다. 아래 상태줄과 EVENT LOG에 정지 이유가 나옵니다." loading="lazy"></a><figcaption>STOP(Space)을 누른 직후. 상태가 E-STOP으로 바뀌고 Recover 버튼이 켜집니다. 아래 상태줄과 EVENT LOG에 정지 이유가 나옵니다.</figcaption></figure>
+  <p>로봇 보호정지는 멈춘 뒤 몇 초가 지나야 풀 수 있어서 Recover가 몇 초 걸릴 수 있습니다.</p>
+</section>
+
+<section id="results">
+  <h2><span class="n">12</span>결과 파일과 분석</h2>
+  <p>기록 폴더(<code>runs\날짜_시각_이름</code>)에 생기는 파일:</p>
+  <div class="table-wrap"><table>
+    <tr><th>파일</th><th>내용</th></tr>
+    <tr><td><code>ft.csv</code></td><td>로드셀 샘플마다(200 Hz) Fx Fy Fz Tx Ty Tz, 과부하, 탁셀, 단계</td></tr>
+    <tr><td><code>robot.csv</code></td><td>로봇 제어기 샘플마다(500 Hz) TCP 위치·자세, 속도, 관절, 센서 좌표(su, sv, sh)</td></tr>
+    <tr><td><code>sync.csv</code></td><td>로드셀 샘플마다 그 순간의 로봇 자세. 힘과 위치를 한 줄에서 쓰려면 이 파일</td></tr>
+    <tr><td><code>cap.csv</code></td><td>Cap 16채널 (실제 장비 모드에서는 아직 비어 있음)</td></tr>
+    <tr><td><code>events.csv</code></td><td>이동·접촉·단계·정지 같은 일과 시각</td></tr>
+    <tr><td><code>meta.json</code></td><td>설정, 안전 한계, 센서 좌표계, 티칭 방법</td></tr>
+    <tr><td><code>points.csv</code>, <code>trace_NN.csv</code></td><td>Points 탭에서 저장한 위치와 궤적 기록</td></tr>
+  </table></div>
+  <p>탁셀별 힘–정전용량 곡선, 감도, 직선성, 히스테리시스, 반복성, 크로스토크 보고서 만들기. 명령 창에서 폴더 이름을 바꿔 실행합니다:</p>
+  <div class="cmd"><pre>.venv\Scripts\python -m analysis.report runs\폴더이름</pre><button type="button" data-copy>복사</button></div>
+  <p><code>runs\폴더이름\report\report.html</code>을 브라우저로 엽니다. 요약 표만 다시 만들려면:</p>
+  <div class="cmd"><pre>.venv\Scripts\python -m analysis.summarize runs\폴더이름</pre><button type="button" data-copy>복사</button></div>
+  <p>Ubuntu에서는 경로를 슬래시로 씁니다 (보고서 · 요약):</p>
+  <div class="cmd"><pre>.venv/bin/python -m analysis.report runs/폴더이름</pre><button type="button" data-copy>복사</button></div>
+  <div class="cmd"><pre>.venv/bin/python -m analysis.summarize runs/폴더이름</pre><button type="button" data-copy>복사</button></div>
+</section>
+
+<section id="safety">
+  <h2><span class="n">13</span>안전 한계 (Safety 탭)</h2>
+  <p>장치 프로세스가 로드셀 샘플마다 검사하고, 넘으면 로봇을 바로 보호정지시킵니다. 화면이 멈춰도 동작합니다.</p>
+  <div class="table-wrap"><table>
+    <tr><th>항목</th><th>기본 한계</th><th>뜻</th></tr>
+    <tr><td>누르는 힘</td><td class="num">6 N</td><td>압자가 누르는 힘</td></tr>
+    <tr><td>횡방향 힘</td><td class="num">2 N</td><td>옆으로 미는 힘. 미끄러짐이나 중심에서 벗어남</td></tr>
+    <tr><td>토크</td><td class="num">0.15 N·m</td><td>|Tx|, |Ty|</td></tr>
+    <tr><td>힘 상승률</td><td class="num">200 N/s</td><td>갑자기 세게 부딪힘</td></tr>
+    <tr><td>압입 깊이</td><td class="num">1.5 mm</td><td>접촉한 곳에서 더 들어간 거리</td></tr>
+    <tr><td>데이터 끊김</td><td class="num">100 ms</td><td>로드셀 값이 이 시간 동안 안 들어옴</td></tr>
+    <tr><td>과부하 비트</td><td class="num">0xFF</td><td>로드셀이 보내는 과부하 표시</td></tr>
+    <tr><td>경고</td><td class="num">80 %</td><td>누르는 힘이 한계의 80 %를 넘으면 멈추지 않고 알림만</td></tr>
+  </table></div>
+<figure class="narrow"><a href="guide_img/06_safety.png" target="_blank" rel="noopener"><img src="guide_img/06_safety.png" alt="Safety 탭. 위 LOAD-CELL LIMITS에서 한계를 바꾸고 Apply limits를 누릅니다. 맨 아래 SIMULATION TESTS는 시뮬레이션 모드에만 있습니다." loading="lazy"></a><figcaption>Safety 탭. 위 LOAD-CELL LIMITS에서 한계를 바꾸고 Apply limits를 누릅니다. 시뮬레이션 모드는 누르는 힘 한계가 3 N으로 낮춰져 있고, 실제 장비 모드는 6 N(config.yaml)으로 시작합니다. 맨 아래 SIMULATION TESTS는 시뮬레이션 모드에만 있습니다.</figcaption></figure>
+  <ul class="plain">
+    <li>값을 바꾸고 <span class="ui">Apply limits</span>를 누릅니다. 움직이는 중에는 못 바꿉니다. 바꾼 값은 <code>events.csv</code>와 <code>meta.json</code>에 남습니다.</li>
+    <li><span class="ui">Also watch while idle</span>(기본 켬): 프로그램이 로봇을 움직이지 않을 때(펜던트 조그, 프리드라이브)도 힘·횡력·토크·상승률·과부하를 봅니다.</li>
+    <li>영점을 다시 잡는 약 0.15초 동안은 로드셀이 원래 값(툴 무게, 장착 예압)을 내므로 힘 검사를 쉽니다. 이때 로봇은 서 있고, 과부하·끊김·STOP은 그대로 봅니다. 이 로드셀은 원래 값이 횡력 30 N, Fz 27 N 정도라 꼭 필요합니다.</li>
+    <li>데이터 끊김 동안에는 힘을 모르므로 2 mm/s로 누르던 중이면 최대 약 0.2 mm 더 들어갈 수 있습니다.</li>
+  </ul>
+</section>
+
+<section id="trouble">
+  <h2><span class="n">14</span>오류가 날 때</h2>
+  <div class="table-wrap"><table>
+    <tr><th>화면 문구</th><th>뜻</th><th>할 일</th></tr>
+    <tr><td><span class="mono">Could not connect to 192.168.10.2</span></td><td>PC가 로봇에 닿지 않음</td><td>이더넷 케이블, 로봇 부팅, 펜던트 네트워크 IP 확인. PC 이더넷이 192.168.10.x인지 확인</td></tr>
+    <tr><td><span class="mono">Could not open the RFT on COM3</span> · <span class="mono">No data from the RFT</span></td><td>로드셀 포트를 못 열거나 데이터가 없음</td><td>USB와 전원 확인. 장치 관리자에서 COM 번호가 바뀌었으면 <code>config.yaml</code>의 <code>rft.port</code> 수정. Ubuntu는 <a href="#ubuntu">Ubuntu에서만 나는 문제</a> 참고</td></tr>
+    <tr><td><span class="mono">Robot control script is not running</span> · <span class="mono">setTcp refused</span></td><td>로봇에 올린 제어 스크립트가 멈춤</td><td>펜던트가 <b>Remote</b>인지, 보호정지 상태가 아닌지 확인 후 다시 누르거나 Recover. 버튼을 누를 때 자동으로 다시 올라감</td></tr>
+    <tr><td><span class="mono">Pose outside the safety limits</span></td><td>로봇 자체 안전 설정(안전 평면, 툴 위치, 관절 제한)이 그 자세를 막음</td><td><span class="ui">Scan robot boundary</span>로 어디가 막혔는지 그림으로 확인. 풀려면 펜던트 Installation → Safety에서 Planes · Tool Position · Joint Limits 수정 (프로그램에서는 풀 수 없음)</td></tr>
+    <tr><td><span class="mono">No contact after … mm of travel</span></td><td>Max descent만큼 내려가도 센서에 닿지 않음</td><td>시작 높이가 너무 높았거나 좌표계가 틀림. 시작 높이를 낮추거나 Max descent를 늘림. 계속 나면 다시 티칭</td></tr>
+    <tr><td><span class="mono">Indentation depth 1.50 mm &gt; 1.50 mm</span></td><td>접촉점에서 1.5 mm 넘게 들어감</td><td>접촉 위치를 잘못 잡았을 가능성이 큼. 다시 티칭하고 Dry run으로 확인</td></tr>
+    <tr><td><span class="mono">Press depth … is deeper than the indentation depth limit</span></td><td>접촉 탐색을 끈 측정의 Press depth가 압입 깊이 한계보다 깊음. 로봇은 움직이지 않음</td><td>Press depth를 줄이거나, 정말 필요하면 Safety 탭에서 Indentation depth 한계를 올림</td></tr>
+    <tr><td><span class="mono">Press force … &gt; 6.00 N</span> · <span class="mono">Force rising … N/s</span></td><td>너무 세게 누르거나 부딪힘</td><td>원인 확인 후 Recover. 목표 힘이 높으면 낮춤</td></tr>
+    <tr><td><span class="mono">Lateral force …</span> · <span class="mono">Torque …</span></td><td>옆으로 밀림, 미끄러짐, 탁셀 가장자리를 누름</td><td>압자 자세(Normal to sensor surface)와 탁셀 위치 확인</td></tr>
+    <tr><td><span class="mono">Load-cell data gap … ms</span></td><td>로드셀 데이터가 100 ms 넘게 안 들어옴</td><td>USB 케이블 확인. 다른 무거운 프로그램을 닫음</td></tr>
+    <tr><td><span class="mono">Program closed during a job</span></td><td>작업 중에 창을 닫아 로봇을 세움</td><td>펜던트에서 보호정지를 푼 뒤 다시 켬</td></tr>
+    <tr><td><span class="mono">Will not align while in contact</span></td><td>접촉 중에는 자세를 안 돌림</td><td>+Z로 조금 올린 뒤 다시</td></tr>
+    <tr><td><span class="mono">Waypoints outside the safety limits</span></td><td>경로 일부가 로봇 안전 설정 밖</td><td>빨간 점을 빼거나 펜던트 안전 설정 확인</td></tr>
+  </table></div>
+  <div class="note info">
+    <strong>로드셀만 따로 시험하기</strong>
+    <p>로봇 없이 로드셀 수신률과 깨진 패킷만 볼 때 (10분):</p>
+    <div class="cmd"><pre>.venv\Scripts\python -m tools.rft_rate_test --port COM3 --seconds 600</pre><button type="button" data-copy>복사</button></div>
+    <p>Ubuntu:</p>
+    <div class="cmd" style="margin-bottom:0"><pre>.venv/bin/python -m tools.rft_rate_test --port /dev/ttyUSB0 --seconds 600</pre><button type="button" data-copy>복사</button></div>
+  </div>
+</section>
+
+<section id="config">
+  <h2><span class="n">15</span>설정 파일 (config.yaml)</h2>
+  <p><code>04_capchar\config.yaml</code>을 메모장(Ubuntu: 텍스트 편집기)으로 열어 고칩니다. 고친 뒤에는 프로그램을 다시 켭니다. 지금 이 장비에 맞춘 주요 값입니다.</p>
+  <div class="table-wrap"><table>
+    <tr><th>항목</th><th>값</th><th>설명</th></tr>
+    <tr><td><code>ur.ip</code></td><td class="num">192.168.10.2</td><td>로봇 IP</td></tr>
+    <tr><td><code>ur.freq</code></td><td class="num">500</td><td>UR5e는 500, CB3는 125</td></tr>
+    <tr><td><code>ur.tcp</code></td><td class="num">[-0.05, 0, 0.06, 0, 0, 0]</td><td>플랜지 → 압자 끝 [m]. 펜던트 TCP hexsenbig과 같게</td></tr>
+    <tr><td><code>ur.payload_kg</code>, <code>ur.cog</code></td><td class="num">0.35, [0, 0, 0.045]</td><td>툴 무게와 무게중심. 펜던트 Payload와 같게 맞출 것</td></tr>
+    <tr><td><code>rft.port</code></td><td class="num">COM3</td><td>로드셀 포트 (Windows)</td></tr>
+    <tr><td><code>rft.port_linux</code></td><td class="num">/dev/ttyUSB0</td><td>로드셀 포트 (Ubuntu). <a href="#ubuntu">Ubuntu에서 쓰기</a>의 5에서 확인</td></tr>
+    <tr><td><code>rft.rate_hz</code></td><td class="num">200</td><td>로드셀 출력 주기 (실측)</td></tr>
+    <tr><td><code>rft.press_sign</code></td><td class="num">-1</td><td>압자를 손으로 눌렀을 때 Fz가 음수면 -1, 양수면 +1. Live 힘이 누를 때 양수로 나와야 함</td></tr>
+    <tr><td><code>sensor.pitch_mm</code></td><td class="num">6.0</td><td>탁셀 간격</td></tr>
+    <tr><td><code>motion.f_contact</code></td><td class="num">0.3</td><td>접촉 판정 힘 [N]. 로드셀 잡음이 ±0.15 N(최대 0.4 N)이라 0.1이면 공중에서 접촉으로 봄</td></tr>
+    <tr><td><code>motion.contact_hold_s</code></td><td class="num">0.03</td><td>접촉 판정 힘을 이 시간 동안 계속 넘어야 접촉</td></tr>
+    <tr><td><code>motion.max_probe_travel</code> · <code>max_teach_travel</code></td><td class="num">null</td><td>접촉을 찾으며 내려갈 최대 거리 [m]. null = 닿을 때까지. 화면의 Max descent로 바꾸면 그 값이 우선</td></tr>
+    <tr><td><code>motion.z_safe</code> · <code>z_near</code></td><td class="num">0.005 · 0.001</td><td>탁셀 위 대기 높이 · 빠른 하강이 끝나는 높이 [m]</td></tr>
+    <tr><td><code>motion.v_probe</code></td><td class="num">0.001</td><td>접촉을 찾는 속도 [m/s]</td></tr>
+    <tr><td><code>motion.kp</code></td><td class="num">0.0004</td><td>힘 제어 이득 [m/s per N]. 힘이 출렁이면 낮추고, 너무 느리면 조금씩 올림</td></tr>
+    <tr><td><code>safety.*</code></td><td class="num">위 안전 한계 표</td><td>프로그램을 켤 때의 기본 한계. 실행 중에는 Safety 탭에서 바꿈</td></tr>
+    <tr><td><code>protocol.*</code></td><td class="num">0.5, 1, 2, 3 N …</td><td>켤 때 Protocol 칸에 채워지는 값</td></tr>
+    <tr><td><code>protocol.contact_search</code> · <code>press_depth</code></td><td class="num">true · 0.0003</td><td>접촉 탐색 켬 · 끔과 끈 때 누르는 깊이 [m]의 처음 값. 화면에서 바꾸면 그 값을 기억해 우선</td></tr>
+    <tr><td><code>logging.root</code> · <code>name</code></td><td class="num">runs · session</td><td>기본 저장 폴더와 이름</td></tr>
+  </table></div>
+</section>
+
+<section id="ubuntu">
+  <h2><span class="n">16</span>Ubuntu에서 쓰기</h2>
+  <p>같은 프로그램과 같은 <code>config.yaml</code>을 Ubuntu 22.04.5 LTS에서도 씁니다. 처음 한 번 아래 준비를 하고, 그다음부터는 <a href="#launch">프로그램 켜기</a>의 Ubuntu 명령으로 켭니다. 앞 장의 명령은 Windows 기준이니 아래 표대로 바꿔 씁니다.</p>
+  <div class="note warn">
+    <strong>Ubuntu에서는 아직 실제 장비로 돌려 보지 않았습니다</strong>
+    <p>처음에는 시뮬레이션(<code>./run_gui.sh</code>)으로 전체 흐름을 한 번 돌리고, 실제 장비는 <a href="#first">첫 동작 확인</a>부터 낮은 속도로 합니다.</p>
+  </div>
+  <div class="table-wrap"><table>
+    <tr><th></th><th>Windows</th><th>Ubuntu</th></tr>
+    <tr><td>명령 창 열기</td><td>탐색기 주소창에 <code>cmd</code></td><td>파일에서 폴더 빈 곳 오른쪽 클릭 → 터미널에서 열기</td></tr>
+    <tr><td>프로그램 켜기</td><td class="num">run_gui.bat</td><td class="num">./run_gui.sh</td></tr>
+    <tr><td>Python</td><td class="num">.venv\Scripts\python</td><td class="num">.venv/bin/python</td></tr>
+    <tr><td>폴더 경로</td><td class="num">runs\폴더이름</td><td class="num">runs/폴더이름</td></tr>
+    <tr><td>로드셀 포트</td><td><code>rft.port</code> = <code>COM3</code></td><td><code>rft.port_linux</code> = <code>/dev/ttyUSB0</code></td></tr>
+    <tr><td>장치 프로세스 우선순위</td><td>'높음'</td><td>nice −10 (아래 4에서 허락해야 함)</td></tr>
+    <tr><td>화면 글꼴</td><td>Segoe UI · Cascadia Mono</td><td>Ubuntu · DejaVu Sans Mono (한글은 Noto Sans CJK)</td></tr>
+    <tr><td>저장 폴더·이름 기억</td><td>Windows 사용자 설정</td><td><code>~/.config/CapChar/CapChar.conf</code></td></tr>
+    <tr><td><span class="ui">Open folder</span></td><td>탐색기</td><td>파일 (기본 파일 관리자)</td></tr>
+  </table></div>
+
+  <h3>처음 한 번 준비</h3>
+  <ol class="steps">
+    <li><b>폴더 복사</b>: <code>.venv</code>와 <code>.venv_from_other_pc</code> 폴더는 Windows용이라 Ubuntu에서 쓸 수 없습니다. 빼고 복사하거나, 복사했으면 <code>04_capchar</code> 폴더의 터미널에서 지웁니다.
+      <div class="cmd"><pre>rm -rf .venv .venv_from_other_pc</pre><button type="button" data-copy>복사</button></div>
+    </li>
+    <li><b>필요한 패키지 설치</b>: <code>libxcb-cursor0</code>가 없으면 프로그램 창이 뜨지 않습니다 (터미널에 <code>Could not load the Qt platform plugin "xcb"</code>). 글꼴은 화면 Event log와 분석 보고서 그림의 한글용입니다.
+      <div class="cmd"><pre>sudo apt update && sudo apt install -y python3-venv python3-pip libxcb-cursor0 fonts-noto-cjk fonts-nanum</pre><button type="button" data-copy>복사</button></div>
+    </li>
+    <li><b>Python 환경 만들기</b> (<code>04_capchar</code> 폴더의 터미널에서): Ubuntu에 들어 있는 Python 3.10으로 새로 만듭니다. 인터넷이 필요하고 몇 분 걸립니다. 로봇 연결용 ur_rtde도 컴파일 없이 설치됩니다.
+      <div class="cmd"><pre>python3 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r requirements.txt</pre><button type="button" data-copy>복사</button></div>
+    </li>
+    <li><b>로드셀 포트 권한과 우선순위 허락</b>: 아래 두 명령을 실행한 뒤 <b>로그아웃했다가 다시 로그인</b>해야 적용됩니다.
+      <div class="cmd"><pre>sudo usermod -aG dialout $USER</pre><button type="button" data-copy>복사</button></div>
+      <div class="cmd"><pre>echo "$USER - nice -10" | sudo tee /etc/security/limits.d/capchar.conf</pre><button type="button" data-copy>복사</button></div>
+      <p>다시 로그인한 뒤 새 터미널에서 <code>groups</code>에 <code>dialout</code>이 있고 <code>ulimit -e</code>가 <code>30</code>이면 둘 다 적용된 것입니다 (아니면 재부팅).</p>
+      <p>우선순위를 허락하지 않아도 프로그램은 돌지만, 장치 프로세스가 보통 우선순위로 돌아 PC가 바쁠 때 <span class="mono">Load-cell data gap</span> 정지가 날 수 있습니다. 기록 폴더의 <code>meta.json</code>에서 <code>device_process_priority</code>가 <code>nice -10</code>이면 적용된 것이고, <code>unchanged (nice -10 not permitted)</code>면 안 된 것입니다.</p>
+      <p>ur_rtde가 켤 때 실시간 우선순위를 얻지 못했다는 경고를 내면 같은 파일에 <code>$USER - rtprio 99</code> 줄도 넣습니다.</p>
+    </li>
+    <li><b>로드셀 포트 이름 확인</b>: USB를 꽂고 아래 명령으로 이름을 본 뒤 <code>config.yaml</code>의 <code>rft.port_linux</code>에 넣습니다. <code>/dev/ttyUSB0</code> 또는 <code>/dev/serial/by-id/usb-FTDI_…</code>를 쓰며, 뒤엣것은 USB를 꽂는 순서가 바뀌어도 그대로입니다.
+      <div class="cmd"><pre>ls -l /dev/serial/by-id/</pre><button type="button" data-copy>복사</button></div>
+      <p>꽂자마자 <code>/dev/ttyUSB0</code>가 사라지면 Ubuntu 22.04의 점자 단말 서비스(brltty)가 FTDI 장치를 가져간 것입니다. <code>sudo apt remove brltty</code> 후 다시 꽂습니다.</p>
+    </li>
+    <li><b>USB 지연 줄이기</b> (필요할 때만): <a href="#trouble">로드셀만 따로 시험하기</a>에서 묶음 간격이 8 ms를 넘으면 합니다. Linux FTDI 드라이버 기본값은 16 ms인데, 아래 규칙을 넣으면 1 ms로 고정됩니다.
+      <div class="cmd"><pre>echo 'ACTION=="add", SUBSYSTEM=="usb-serial", DRIVER=="ftdi_sio", ATTR{latency_timer}="1"' | sudo tee /etc/udev/rules.d/99-ftdi-latency.rules && sudo udevadm control --reload-rules</pre><button type="button" data-copy>복사</button></div>
+      <p>USB를 다시 꽂은 뒤 <code>cat /sys/bus/usb-serial/devices/ttyUSB0/latency_timer</code>가 <code>1</code>이면 적용된 것입니다.</p>
+    </li>
+    <li><b>로봇 네트워크</b>: 로봇과 연결한 유선 랜을 설정 → 네트워크 → 유선 → IPv4 → 수동으로 바꾸고, 주소 <code>192.168.10.100</code>, 넷마스크 <code>255.255.255.0</code>을 넣습니다. <code>ping 192.168.10.2</code>로 확인합니다.</li>
+    <li><b>켜기</b>: <a href="#launch">프로그램 켜기</a>의 Ubuntu 명령으로 켭니다. <code>Permission denied</code>가 나면 실행 권한을 한 번 줍니다: <code>chmod +x run_gui.sh</code> (또는 <code>bash run_gui.sh</code>로 켬).</li>
+  </ol>
+
+  <h3>Ubuntu에서만 나는 문제</h3>
+  <div class="table-wrap"><table>
+    <tr><th>증상</th><th>할 일</th></tr>
+    <tr><td>창이 안 뜨고 터미널에 <span class="mono">Could not load the Qt platform plugin "xcb"</span></td><td>위 2의 패키지 설치 (<code>libxcb-cursor0</code>)</td></tr>
+    <tr><td><span class="mono">Could not open the RFT on /dev/ttyUSB0</span>, 터미널에 <span class="mono">Permission denied</span></td><td>위 4의 <code>dialout</code> 그룹 추가 후 다시 로그인</td></tr>
+    <tr><td>같은 문구, 터미널에 <span class="mono">Could not exclusively lock port</span></td><td>앞서 켠 CapChar가 아직 포트를 쥐고 있음. 이전 창과 터미널을 모두 닫고 다시 켬</td></tr>
+    <tr><td>같은 문구, 터미널에 <span class="mono">No such file or directory</span></td><td>위 5로 포트 이름 확인. 꽂자마자 사라지면 brltty 제거</td></tr>
+    <tr><td>분석 보고서 그림의 한글이 네모로 나옴</td><td>위 2의 글꼴 설치 후 <code>rm -rf ~/.cache/matplotlib</code> 하고 다시 실행 (matplotlib이 처음 실행 때 글꼴 목록을 저장해 둠)</td></tr>
+  </table></div>
+</section>
+
+<footer>
+  CapChar · <code>04_capchar</code> · 2026-10-26 실제 장비(UR5e, RFT on COM3)에서 확인한 값 기준. Ubuntu 절차(16장)는 아직 실제 Ubuntu PC에서 확인하지 않았습니다. 화면 버튼 이름은 프로그램에 표시되는 영어 그대로 적었습니다.
+</footer>
+</main>
+</div>
+
+<script>
+document.querySelectorAll("[data-copy]").forEach(function (btn) {
+  btn.addEventListener("click", function () {
+    var pre = btn.parentElement.querySelector("pre");
+    var text = pre.textContent;
+    function done(msg) { btn.textContent = msg; setTimeout(function () { btn.textContent = "복사"; }, 1500); }
+    function selectIt() {
+      var r = document.createRange(); r.selectNodeContents(pre);
+      var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+      done("선택됨");
+    }
+    try {
+      navigator.clipboard.writeText(text).then(function () { done("복사됨"); }, selectIt);
+    } catch (e) { selectIt(); }
+  });
+});
+</script>
