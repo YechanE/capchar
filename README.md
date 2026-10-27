@@ -1,264 +1,563 @@
-# capchar — Cap 센서 특성평가 제어 코드
+# CapChar 사용 설명서
 
-계획서: `02_완성보고서/11_UR5_로드셀_Cap_특성평가_제어계획.html`
-현재 단계: **P1 드라이버 + P3 좌표계 + P4 GUI·경로 + P5 실험 엔진·로깅 + P7 분석** (계획서 §12). 가짜 장치로 GUI에서 티칭 → 측정 → STOP → 복구 → 이어하기까지 확인.
-실제 UR·RFT·URSim에서는 아직 돌려 보지 않았습니다.
+**UR5e · Robotous RFT · 4×4 정전용량 촉각 센서**
 
-## 들어 있는 것
+로봇 압자로 촉각 센서의 탁셀 16개를 차례로 누르면서 로드셀 힘, 로봇 위치, 정전용량을 같이 기록하는 프로그램입니다. 처음 쓰는 사람이 위에서부터 순서대로 따라 하면 되도록 썼습니다.
 
-| 파일 | 내용 |
-|---|---|
-| `drivers/FT_sensor_controller.py` | Drive에서 받은 기존 RFT 코드 (수정하지 않음) |
-| `drivers/rft_sensor.py` | 기존 클래스를 상속한 수신 개선판: 묶음 읽기, 5 ms 타임아웃, 응답 ID 필터, 과부하 바이트, perf_counter, 명시적 bias |
-| `drivers/ur_robot.py` | ur_rtde 래퍼: 비동기 이동, 속도 상한, lock, 비상정지, 보호정지 복구, RTDE watchdog |
-| `core/safety.py` | SafetyMonitor: 힘·횡력·토크·상승률·과부하·끊김·깊이 감시 → 로봇 정지 |
-| `core/frames.py` | 3점 → 센서 좌표계, 16개 탁셀 위치(보간), 표면에 수직인 툴 자세, 티칭 검증 |
-| `core/path_planner.py` | 순서 프리셋(래스터·지그재그·랜덤), 번호 입력(`1-4, 8-5`), 드로잉 리샘플, 경로 CSV, `PathSpec`(미리보기 점과 웨이포인트를 같은 곳에서 만듦) |
-| `core/logger.py` | RunLogger: 큐 → CSV 일괄 기록 (ft · robot · cap · events · meta.json) |
-| `core/experiment.py` | 실행 스레드: 3점 자동 프로빙 티칭, 탁셀 측정 시퀀스, 힘 제어, 일시정지, 비상정지 후 복구·이어하기, 드라이런, 조그 |
-| `core/sync.py` | 로봇 좌표 ↔ 로드셀 샘플 시각 맞추기: ClockMap(제어기 시각 → PC 시각), make_synced → `sync.csv` |
-| `core/rig_process.py` | 장치 프로세스(RFT 수신·안전·실행 스레드·로거)와 GUI 쪽 `RigProxy`. GUI가 멈추거나 죽어도 안전 감시는 계속 돔 |
-| `core/hw_rig.py` | 실제 UR·RFT 배선 (MockRig와 같은 모양, 미시험) |
-| `gui/theme.py` | 디자인 토큰(색·글꼴)과 Qt 스타일시트, 카드·칩·구분 버튼 도우미 |
-| `gui/main_window.py` | 메인 창: 장치 상태·조그·티칭 / 경로·프로토콜 / 실시간 그래프·이벤트·실행·STOP |
-| `gui/robot3d.py` | 패널의 3D 로봇: UR5e 메시를 관절 값으로 움직이고 압자 · 센서 · 경계 스캔을 같이 그림 (pyqtgraph.opengl, PyOpenGL 필요. 없으면 2D) |
-| `core/ur_mjcf.py` | `assets/ur5e/ur5e.xml`(MuJoCo Menagerie, BSD-3) 몸체 나무 · 메시를 읽어 링크 자세 계산. 메시는 1.5 mm로 합쳐 `cache.npz`에 저장 |
-| `assets/ur5e/` | UR5e 모델 원본 (ur5e.xml, OBJ 20개, LICENSE). 2026-10-26 github.com/google-deepmind/mujoco_menagerie에서 받음 |
-| `gui/robot_panel.py` | 오른쪽 'Robot & limits' 패널: 관절 값으로 그린 로봇(위 · 옆), 지금 걸린 안전 한계와 현재 값, 제어기 상태, 로봇 자체 안전 경계 스캔 |
-| `core/ur_kin.py` | UR5e/UR5 순기구학(그림용)과 가짜 로봇 그림용 역기구학. 실제 UR5e 관절 값으로 0.6 mm 안에서 맞춰 봄 |
-| `gui/path_editor.py` | 4×4 그리드: 클릭 순서, 드로잉, 순서 번호, 도달 불가 빨간 표시, 미리보기 재생, 실시간 압자 위치 |
-| `main.py` · `config.yaml` | 앱 시작점과 설정 (IP·포트·피치·안전 한계·이동·프로토콜) |
-| `analysis/summarize.py` | 유지 구간 평균(가압/제하 구분, 16채널 전부) → summary.csv, 탁셀별 감도(가압만) → sensitivity.csv |
-| `analysis/report.py` | P7: 탁셀별 F–ΔC/C₀ 곡선, 감도·직선성·히스테리시스·반복성 표, 16×16·4×4 크로스토크 → `report/` (HTML 한 파일 포함) |
-| `sim/mock_rft.py` | 가짜 RFT (pyserial 흉내, 같은 프로토콜, 고장 주입) |
-| `sim/mock_robot.py` | 가짜 UR + ur_rtde 인터페이스 (보호정지, watchdog, 안전 평면, 비상정지 버튼) |
-| `sim/contact.py` | 가상 센서 표면과 4×4 패드 (위치·회전·기울기를 일부러 어긋나게 놓을 수 있음) |
-| `sim/mock_cap.py` | 가상 16채널 Cap (채널 순차 스캔 10 Hz, 탁셀별 감도, 이웃 크로스토크, 선택: 히스테리시스 η) |
-| `sim/rig.py` | 가짜 장치 + 실제 코드 배선 (시험·시나리오·GUI 가짜 모드용) |
-| `tools/rft_rate_test.py` | 실제 센서 수신률·USB 묶음 지연 측정 |
-| `tools/demo_mock.py` | 가짜 장치로 정지 경로를 보여 주는 데모 |
-| `tools/run_mock_scenario.py` | 가짜 장치로 티칭 → 16탁셀 측정 → 기록 → 요약 전체 |
-| `tests/` | 단위·통합·GUI·분석 시험 126개 (가짜 장치만 사용, 약 3–4분) |
+- 화면의 버튼 이름은 프로그램에 표시되는 영어 그대로 적었습니다.
+- 코드 구조, 설계 이유, 시험은 [DEVELOPMENT.md](DEVELOPMENT.md)에 있습니다.
+- 같은 내용을 [사용설명서.html](사용설명서.html)로도 둡니다. 내려받아 브라우저로 열면 왼쪽 목차가 붙은 판으로 볼 수 있습니다.
 
-## 준비
+## 목차
 
-`.venv`는 Anaconda Python 3.12에서 `--system-site-packages`로 만들었고 pyserial, ur_rtde, PySide6 6.7.3, pyqtgraph가 설치되어 있습니다.
-PySide6 최신판(6.12)은 이 환경에서 `QtCore` DLL 로드에 실패하므로 6.7.3으로 고정했습니다.
-`.venv`는 다른 PC로 복사하면 동작하지 않습니다 (만든 PC의 Python 경로를 가리킴). 실험 PC(Anaconda 3.11, numpy 1.24)에서는 새로 만들었고,
-pyqtgraph 0.14는 numpy 2를 끌어와 Anaconda의 scipy·pandas를 깨뜨리므로 0.13으로 묶었습니다.
-다른 PC에서는:
+0. [한눈에 보기](#overview)
+1. [시작 전 준비](#prep)
+2. [프로그램 켜기](#launch)
+3. [화면 구성](#screen)
+4. [첫 동작 확인](#first)
+5. [CSV 기록 켜기](#logging)
+6. [센서 위치 알려 주기](#teach)
+7. [측정 순서 정하기](#path)
+8. [누르는 힘 정하기](#protocol)
+9. [공중에서 미리 확인](#check)
+10. [측정 실행](#run)
+11. [정지 · 복구 · 이어하기](#stop)
+12. [결과 파일과 분석](#results)
+13. [안전 한계](#safety)
+14. [오류가 날 때](#trouble)
+15. [설정 파일](#config)
+16. [Ubuntu에서 쓰기](#ubuntu)
 
-```bash
+<a id="overview"></a>
+## 00 한눈에 보기
+
+한 번 측정하는 흐름은 다음과 같습니다.
+
+> 준비 → 프로그램 켜기 → 조그로 동작 확인 → 기록 켜기 → 센서 위치 알려 주기 → 순서·힘 정하기 → 공중에서 미리 돌기 → 측정 → 기록 끄기·분석
+
+탁셀 하나를 잴 때 로봇은 이렇게 움직입니다.
+
+1. 탁셀 위 **5 mm**로 이동합니다.
+2. 잠깐 멈춰 로드셀 영점(바이어스)을 다시 잡습니다.
+3. 위 **1 mm**까지 빠르게, 그다음 **1 mm/s**로 천천히 내려가며 접촉을 찾습니다. 얼마나 내려갈지는 Teach 탭 <kbd>Max descent</kbd>로 정합니다. 기본은 제한 없음(닿을 때까지)입니다. 힘이 **0.3 N을 30 ms 동안 계속** 넘으면 접촉으로 봅니다.
+4. 정한 힘 단계(예: 0.5 → 1 → 2 → 3 N)마다 **1 N/s**로 힘을 올리고 **3초** 유지합니다.
+5. 힘을 0으로 풀고 0.3초 기다린 뒤 다시 5 mm 위로 올라갑니다.
+
+Teach 탭 <kbd>Contact search</kbd>의 <kbd>On</kbd>을 끄면 3–5 대신 이렇게 움직입니다: 티칭한 표면에서 **정한 깊이**(Press depth)만큼 아래까지 1 mm/s로 곧장 내려가 **Hold per step** 동안 머문 뒤, 1 mm 위로 올라와 0.3초 기다리고 5 mm 위로 올라갑니다. 접촉을 찾지도, 힘을 맞추지도 않고 경로 순서대로 같은 깊이만 누릅니다. [자세히](#search-off)
+
+<a id="prep"></a>
+## 01 시작 전 준비
+
+### 연결
+
+| 장치 | 연결 | 이 PC에서 확인한 값 |
+|---|---|---|
+| 로봇 (UR5e) | 이더넷 케이블로 PC와 직접 연결 | 로봇 `192.168.10.2`<br>PC `192.168.10.100` |
+| 로드셀 (RFT) | USB 직렬 변환기 (FTDI) | `COM3`, 921600 baud, 200 Hz |
+| Cap 측정 보드 | 아직 실제 수신 기능 없음 | 실제 장비 모드에서는 Cap 그래프가 비어 있습니다 |
+
+Ubuntu PC라면 로드셀 포트가 `COM3` 대신 `/dev/ttyUSB0` 같은 이름이고, 처음 한 번 [Ubuntu에서 쓰기](#ubuntu)의 준비가 필요합니다.
+
+### 처음 받았을 때 (설치, Windows)
+
+GitHub에서 받은 폴더에는 Python 환경(`.venv`)이 들어 있지 않습니다. 처음 한 번 명령 창에서 만듭니다. 인터넷이 필요하고 몇 분 걸립니다.
+
+```bat
+git clone https://github.com/YechanE/capchar.git
+cd capchar
 python -m venv --system-site-packages .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
 
-## Ubuntu 22.04에서
+`.venv`는 다른 PC로 복사하면 동작하지 않으므로(만든 PC의 Python 경로를 가리킴) PC마다 새로 만듭니다. Anaconda Python에서 만든 경우의 버전 고정 이유는 [DEVELOPMENT.md](DEVELOPMENT.md)의 *준비*를 보세요.
 
-같은 코드와 같은 `config.yaml`이 Windows와 Ubuntu 22.04.5 LTS(기본 Python 3.10) 양쪽에서 돕니다. 운영체제에 따라 달라지는 곳은 이것뿐입니다.
+### 티치펜던트에서
+
+- [ ] 로봇이 켜져 있고 브레이크가 풀린 **Normal** 상태인지 확인합니다.
+- [ ] 오른쪽 위 모드를 **Remote**로 바꿉니다. **Local**이면 PC가 로봇을 움직일 수 없습니다.
+- [ ] Installation → TCP가 **hexsenbig**(X −50 mm, Y 0, Z 60 mm, 회전 0)인지 봅니다. 프로그램도 같은 값을 씁니다.
+- [ ] Move 화면의 Feature를 **Base**로 둡니다. 이 로봇은 **View**에서 X·Y는 프로그램과 같고 **Z만 약 400 mm 낮게** 보였습니다(관절 값으로 계산해 비교).
+
+### 작업 공간에서
+
+- [ ] 센서가 로봇 바닥면 위에 단단히 고정돼 있는지 확인합니다.
+- [ ] 압자 끝이 센서에서 충분히 떨어져(수 cm) 있게 둡니다.
+- [ ] **하드웨어 비상정지 버튼**을 손에 들고 시작합니다. 화면의 STOP은 PC가 멈추면 눌리지 않습니다.
+
+<a id="launch"></a>
+## 02 프로그램 켜기
+
+탐색기에서 프로그램 폴더(`04_capchar`, GitHub에서 받았으면 `capchar`)를 열고, 주소창에 `cmd`를 입력해 명령 창을 띄웁니다. 그 창에서 아래 중 하나를 실행합니다.
+
+**실제 장비**로 켜기:
+
+```bat
+run_gui.bat --hardware
+```
+
+**가짜 장치**(시뮬레이션)로 연습하기. 로봇과 로드셀 없이 전체 흐름을 해 볼 수 있습니다:
+
+```bat
+run_gui.bat
+```
+
+> [!NOTE]
+> **Ubuntu에서는** 파일에서 프로그램 폴더를 열고, 빈 곳을 오른쪽 클릭해 **터미널에서 열기**를 누른 뒤 실행합니다. 처음이면 [Ubuntu에서 쓰기](#ubuntu)의 준비부터 합니다.
+>
+> 실제 장비:
+> ```bash
+> ./run_gui.sh --hardware
+> ```
+> 가짜 장치(시뮬레이션):
+> ```bash
+> ./run_gui.sh
+> ```
+
+> [!NOTE]
+> **모드 확인**: 화면 맨 위 노란 칩이 `SIMULATION`이면 가짜 장치, `HARDWARE`면 실제 장비입니다. 아무 옵션 없이 켜면 항상 시뮬레이션입니다.
+
+화면이 작으면(예: 1920×1080 모니터를 125 %로 쓰는 이 PC, 실제 1536×816) 창이 화면 가득 열리고, 각 칸의 폭이 화면에 맞게 정해집니다. 창을 더 작게 줄이면 잘리지 않고 그 칸에 스크롤 막대가 생깁니다.
+
+켜는 데 몇 초 걸립니다. 로봇에 닿지 않으면 약 20초 뒤 `Could not start devices` 창이 뜹니다. [오류가 날 때](#trouble)를 보세요.
+
+설정 파일(`config.yaml`)을 고쳤으면 프로그램을 **닫았다가 다시 켜야** 적용됩니다.
+
+<a id="screen"></a>
+## 03 화면 구성
+
+| 위치 | 내용 |
+|---|---|
+| **맨 위 막대** | 모드 · `Logging` 기록 상태 · `Robot` · `Load cell` · `Cap` · `Frame`(센서 좌표계) · 실행 상태 · 빨간 **STOP** (키보드 Space) |
+| **왼쪽** | Live: 지금 누르는 힘, 로봇 좌표<br>탭: `Move` 조그·자세 맞추기 · `Teach` 센서 위치 · `Points` 위치 저장 · `Safety` 안전 한계 |
+| **가운데** | Path: 4×4 탁셀 그림과 측정 순서<br>Protocol: 힘 단계, 유지 시간, 반복 횟수 |
+| **오른쪽** | Signals: 최근 10초 힘·Cap 그래프<br>Run: Start · Dry run · Pause · Abort · Recover · Resume<br>Event log: 일어난 일 기록 |
+| **맨 오른쪽 패널** | Robot: 움직이는 로봇 3D (또는 위 · 옆 2D)<br>Safety limits: 지금 걸린 한계와 현재 값, 로봇 제어기 상태 |
+
+![켜자마자 보이는 전체 화면](guide_img/12_robot3d_full.png)
+
+_켜자마자 보이는 전체 화면. 맨 오른쪽이 Robot & limits 패널입니다. 이 캡처는 시뮬레이션 모드라 맨 위 칩이 SIMULATION입니다. 실제 장비 모드는 HARDWARE로 보이고, 가짜 장치 전용 버튼(Fill with simulated rough positions, Safety 탭의 Simulation tests)은 없습니다._
+
+칩 색은 초록이 정상, 주황이 아직 준비 안 됨, 빨강이 문제입니다. `Frame · not taught`는 아직 센서 위치를 알려 주지 않았다는 뜻입니다.
+
+### 맨 오른쪽 Robot & limits 패널
+
+로봇이 지금 어떤 자세인지와, 어떤 안전 한계가 걸려 있는지를 늘 보여 줍니다. 패널 제목 막대를 끌어 창의 왼쪽이나 오른쪽에 붙일 수 있습니다. 따로 떼어 낸 창으로는 만들 수 없습니다 (3D 그림이 깨지기 때문). 로봇 그림과 아래 한계 표 사이의 가로 막대를 끌면 둘의 높이를 바꿀 수 있고, 한계 표는 그 안에서 스크롤됩니다.
+
+- **3D 로봇**: Universal Robots의 UR5e 모델(MuJoCo Menagerie, BSD-3)을 로봇이 보내는 관절 값으로 실시간으로 움직입니다. 주황 막대가 압자, 빨간 점이 압자 끝(TCP), 초록 사각형과 점이 티칭한 센서와 탁셀 16개, 바닥 회색 격자가 베이스 높이(z = 0, 10 cm 칸), 빨강·초록·파랑 선이 베이스 X·Y·Z 축입니다.
+- **마우스**: 왼쪽 버튼으로 끌면 돌리기, 휠로 확대·축소, 가운데 버튼으로 끌면 옮기기.
+- <kbd>Whole</kbd> / <kbd>Close-up</kbd>: 로봇 전체를 보거나, 압자 끝을 따라가며 가까이에서 봅니다. 확대하면 압자가 어느 탁셀 위에 있는지 보입니다.
+- <kbd>3D</kbd> / <kbd>2D</kbd>: 2D는 위(x–y)와 옆(x–z)에서 본 선 그림입니다. 3D가 느리거나 보이지 않는 PC에서는 2D를 쓰세요(그래픽 드라이버 문제면 3D 버튼이 꺼져 있습니다).
+- <kbd>Scan robot boundary</kbd>: 로봇 자체 안전 설정(펜던트 Installation → Safety의 안전 평면, 툴 위치 제한)은 PC에서 직접 읽을 수 없어서, 60 mm 격자 위치마다 로봇에게 "여기 가도 돼?"를 물어봅니다. 로봇은 움직이지 않으며 몇 초에서 십여 초 걸립니다. 지금 압자 높이의 수평면과 지금 y 위치의 수직면을 지금 압자 각도로 묻습니다.
+  - 3D: **빨간 점 = 허용 영역의 가장자리** (그 바깥은 막혔거나 팔이 닿지 않음)
+  - 2D: 칸마다 **초록 = 허용, 빨강 = 막힘 또는 팔이 닿지 않음**
+
+  펜던트 안전 설정이나 압자 각도를 바꾼 뒤에는 다시 누르세요.
+- **Safety limits**: 왼쪽 열이 지금 값, 오른쪽 열이 한계입니다. 한계의 80 %를 넘으면 주황, 넘으면 빨강으로 바뀝니다. Safety 탭이나 Max descent를 바꾸면 바로 반영됩니다. Motion의 <kbd>Run press</kbd> 줄은 측정 방식입니다: `contact search → force steps`(기본) 또는 접촉 탐색을 끈 때 주황 `to 0.30 mm depth, no search`.
+- **Robot controller**: 로봇 모드(Running이면 정상), 안전 모드(Normal / Reduced / Protective stop …), 펜던트 속도 슬라이더, PC 제어 스크립트가 돌고 있는지(running / stopped)를 보여 줍니다. 속도 슬라이더가 100 %가 아니면 주황으로 표시되고 그만큼 느리게 움직입니다.
+
+<table>
+<tr>
+<td width="33%" valign="top"><img src="guide_img/13_robot3d.png" alt="3D 로봇 (Whole)과 경계 스캔"></td>
+<td width="33%" valign="top"><img src="guide_img/14_robot3d_close.png" alt="Close-up"></td>
+<td width="33%" valign="top"><img src="guide_img/11_limits.png" alt="2D 보기"></td>
+</tr>
+<tr>
+<td valign="top"><sub>3D 로봇 (Whole). 시뮬레이션에서 3열과 4열 사이에 가상 경계를 두고 Scan robot boundary를 누른 모습입니다. 빨간 점이 허용 영역의 가장자리이고, x 약 0.4 m에서 세로로 늘어선 점이 그 경계입니다. 아래가 Safety limits 표입니다.</sub></td>
+<td valign="top"><sub>Close-up. 플랜지, 압자(주황), 압자 끝(빨강), 센서와 탁셀(초록)이 같이 보입니다.</sub></td>
+<td valign="top"><sub>2D로 바꾼 모습 (Close-up). 위에서 본 탁셀 16개와 경계 스캔 칸이 mm 단위로 보입니다.</sub></td>
+</tr>
+</table>
+
+<a id="first"></a>
+## 04 첫 동작 확인 (매번 켤 때)
+
+측정 전에 공중에서 로봇이 명령대로 움직이고, 정지와 복구가 되는지 봅니다.
+
+1. 왼쪽 <kbd>Live</kbd>의 *press force*가 0 근처(±0.2 N)에서 흔들리는지 봅니다. 이 정도 흔들림은 로드셀 잡음입니다.
+2. <kbd>Move</kbd> 탭 → <kbd>Base frame</kbd> → 가운데 칸에 `1 mm` → <kbd>+Z</kbd>를 한 번 누릅니다. 로봇이 위로 1 mm 올라가야 합니다.
+3. 키보드 **Space**(또는 <kbd>STOP</kbd>)를 누릅니다. 상태가 `E-STOP`으로 바뀌고 로봇이 보호정지됩니다.
+4. 오른쪽 <kbd>Recover</kbd>를 누르고 확인합니다. 보호정지를 풀고 표면 반대쪽으로 2 mm 물러납니다.
+
+> [!WARNING]
+> **조그 방향**: <kbd>Base frame</kbd>의 ±X, ±Y, ±Z는 로봇 **Base** 좌표 방향입니다. 펜던트와 비교할 때는 Feature를 Base로 두세요. View로 두면 이 로봇에서는 Z가 약 400 mm 다르게 보입니다.
+
+<img src="guide_img/02_move.png" alt="Move 탭" width="426">
+
+_Move 탭. 위 JOG에서 Base frame / Sensor frame과 이동 거리(1 mm)를 고르고 ±X ±Y ±Z를 누릅니다. 아래 ALIGN TOOL이 자세 맞추기와 지금 기울기 표시입니다._
+
+### 압자 자세 맞추기 (Move 탭 아래 Align tool)
+
+- <kbd>Vertical to robot base</kbd>: 압자를 바닥에 수직(베이스 −Z)으로 세웁니다. 처음 설치할 때 씁니다.
+- <kbd>Normal to sensor surface</kbd>: 센서 표면에 수직으로, 압자 X를 탁셀 1→4 방향으로 맞춥니다. 센서 위치를 알려 준 뒤에만 됩니다.
+- 둘 다 압자 끝 위치는 그대로 두고 자세만 돌립니다. 접촉 중이면 거부합니다. 회전 각 제한은 없으니 크게 돌 때는 케이블을 보세요.
+- 압자가 플랜지 축에서 50 mm 옆에 있어서, 돌릴 때 손목과 플랜지가 크게 움직입니다.
+
+<a id="logging"></a>
+## 05 CSV 기록 켜기
+
+1. 맨 위 <kbd>CSV LOGGING</kbd> 막대의 <kbd>Save to</kbd>에 저장 폴더를 넣거나 <kbd>Browse…</kbd>로 고릅니다. 기본은 프로그램 폴더 안의 `runs`입니다.
+2. <kbd>Name</kbd>에 오늘 실험 이름을 적습니다. 예: `sensorA_trial1`
+3. <kbd>Start logging</kbd>을 누릅니다. `날짜_시각_이름` 폴더가 새로 생기고, 머리 막대에 `Logging · on`이 뜹니다.
+4. 측정이 끝나면 <kbd>Stop logging</kbd>을 누릅니다. 로드셀 샘플마다 로봇 자세를 붙인 `sync.csv`를 만드는 데 몇 초 걸립니다. "Saved · sync.csv N rows"가 뜨면 끝입니다.
+
+기록이 꺼진 상태에서 <kbd>Start</kbd>나 <kbd>Dry run</kbd>을 누르면 먼저 묻습니다. **Yes**는 기록을 켜고 실행, **No**는 기록 없이 실행, **Cancel**은 취소입니다.
+
+<a id="teach"></a>
+## 06 센서 위치 알려 주기 (티칭)
+
+프로그램이 탁셀 16개가 로봇 좌표로 어디 있는지 알아야 측정할 수 있습니다. 방법은 두 가지입니다. 센서가 로봇 바닥면과 평행하게 놓여 있으면 **방법 A**가 간단합니다.
+
+### 방법 A. 탁셀 1만 알려 주기 (권장)
+
+1. 펜던트 프리드라이브나 <kbd>Move</kbd> 탭 조그로 압자 끝을 **탁셀 1 중심 위 2–3 mm**에 맞춥니다.
+2. <kbd>Teach</kbd> 탭 → 맨 위 카드의 <kbd>Record P1</kbd>을 누릅니다. 옆에 좌표가 표시됩니다.
+3. 아래 <kbd>Teach from taxel 1 only</kbd> 카드의 <kbd>Row 1 → 4 along</kbd>에서 탁셀 1→4가 놓인 방향을 고릅니다.
+   - `+X` `−X` `+Y` `−Y`: 로봇 Base 좌표 축 방향 (펜던트 Feature = Base 기준)
+   - `Tool X`: 압자의 지금 X축 방향. 툴을 탁셀 줄 방향으로 돌려 놓았을 때 씁니다.
+4. 탁셀 13의 위치를 확인합니다. 위에서 볼 때 행 방향을 **반시계로 90°** 돌린 쪽(+X를 고르면 +Y 쪽)이 기본입니다. 반대쪽이면 <kbd>Flip column direction (1 → 13)</kbd>을 켭니다.
+5. <kbd>Probe P1 and build frame</kbd>을 누릅니다. 로봇이 탁셀 1을 천천히(0.5 mm/s) 눌러 높이를 재고, 나머지 탁셀을 설계 피치 **6 mm** 간격으로 놓습니다.
+
+<img src="guide_img/03_teach.png" alt="Teach 탭" width="426">
+
+_Teach 탭. 위 TEACH POINTS 카드가 세 점 방법(방법 B), 아래 TEACH FROM TAXEL 1 ONLY 카드가 한 점 방법(방법 A)입니다. Record P1을 누르면 옆에 좌표(mm)가 표시됩니다._
+
+### 내려가는 깊이 정하기 (Contact search)
+
+티칭 프로빙과 측정 때 접촉을 찾으며 **최대 몇 mm까지 내려갈지** 정합니다. Teach 탭에서 아래로 스크롤하면 <kbd>Contact search</kbd> 카드가 있습니다. 카드 오른쪽 위 <kbd>On</kbd>이 켜져 있을 때(기본)의 이야기입니다. 끄는 방법은 [아래](#search-off)에 있습니다.
+
+1. <kbd>Max descent</kbd> 칸에 mm 값을 넣고 Enter를 누르거나 다른 칸을 누릅니다. 아래 상태줄에 `Contact search: 5.0 mm`처럼 뜨면 적용된 것입니다.
+2. `0`을 넣으면 `No limit`으로 표시되고, 닿을 때까지 내려갑니다.
+3. 넣은 값은 기억했다가 다음에 켤 때 다시 씁니다.
+
+- **티칭**: Record P1–P3로 기록한 높이에서부터 잰 거리입니다. 탁셀 위 3 mm에서 시작한다면 4–5 mm면 충분합니다.
+- **측정**: 티칭한 표면 위 1 mm에서부터 잰 거리입니다. 2–3 mm면 충분합니다.
+- 그 안에 닿지 않으면 그 작업을 멈추고 `No contact after … mm`를 띄웁니다. 좌표계가 틀렸을 때 엉뚱한 곳을 계속 내려가지 않게 하려면 값을 넣어 두는 편이 안전합니다.
+
+<img src="guide_img/03b_search.png" alt="Contact search 카드 (켬)" width="409">
+
+_Teach 탭 아래쪽 CONTACT SEARCH 카드. On이 켜져 있고 Max descent에 5.0 mm를 넣은 모습입니다. 켜져 있을 때 Press depth는 회색(쓰지 않음)입니다._
+
+<a id="search-off"></a>
+### 접촉 탐색 끄기: 정해진 깊이만 누르기
+
+접촉을 찾지 않고 **탁셀마다 같은 깊이만큼만** 눌러 경로 순서대로 돌고 싶을 때 씁니다. 힘 제어가 없으므로 누르는 힘은 그 자리의 표면 높이와 센서 강성으로 정해집니다.
+
+1. 먼저 평소처럼 티칭합니다. 티칭 자동 프로빙은 켬 · 끔과 상관없이 **늘 접촉을 찾습니다**(표면 높이를 재는 방법이라). 이렇게 잰 표면이 깊이의 기준(0 mm)이 됩니다.
+2. <kbd>Contact search</kbd> 카드 오른쪽 위 <kbd>On</kbd>의 체크를 풉니다.
+3. <kbd>Press depth</kbd>에 **표면에서 몇 mm 아래까지 누를지** 넣습니다(예: `0.30`). 0이면 티칭한 표면에 딱 닿는 높이입니다.
+4. 가운데 <kbd>Protocol</kbd> 카드 머리에 `no contact search · 0.30 mm deep`이 뜨고, Force steps와 Ramp는 쓰지 않으므로 회색이 됩니다. <kbd>Hold per step</kbd>이 그 깊이에서 머무는 시간, <kbd>Hold after release</kbd>가 올라온 뒤 기다리는 시간, <kbd>Repeats</kbd>가 반복 횟수입니다.
+5. <kbd>Check reachability</kbd> → <kbd>Dry run +5 mm</kbd> → <kbd>▶ Start</kbd>. 탁셀마다: 5 mm 위 → 영점 → 1 mm 위 → **1 mm/s로 Press depth까지** → 유지 → 1 mm 위 → 5 mm 위 → 다음 점.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="guide_img/03c_search_off.png" alt="Contact search 카드 (끔)"></td>
+<td width="50%" valign="top"><img src="guide_img/08b_protocol_off.png" alt="접촉 탐색을 끈 때의 Protocol 카드"></td>
+</tr>
+<tr>
+<td valign="top"><sub>On을 끄고 Press depth에 0.30 mm를 넣은 모습. 아래 설명이 끈 때의 동작으로 바뀝니다.</sub></td>
+<td valign="top"><sub>끈 때의 Protocol 카드. 머리에 <code>no contact search · 0.30 mm deep</code>, Force steps는 not used, Ramp는 회색입니다.</sub></td>
+</tr>
+</table>
+
+> [!WARNING]
+> **끈 상태에서 알아 둘 것**
+> - Press depth가 Safety 탭의 **압입 깊이 한계**(기본 1.5 mm)보다 깊으면 시작하지 않습니다. 더 깊이 누르려면 한계부터 올리세요.
+> - 힘 · 횡력 · 힘 상승률 한계는 그대로 켜져 있어, 생각보다 세게 눌리면 로봇이 멈춥니다. 처음에는 얕게(0.1–0.2 mm) 시작해 그래프의 힘을 보고 늘리세요.
+> - 깊이는 **티칭한 표면 기준**입니다. **한 점 티칭**은 센서가 바닥과 평행하다고 보므로, 센서가 기울어 있으면 높은 쪽 탁셀이 더 깊이 눌립니다. 이 모드에서는 **세 점 티칭**을 권합니다.
+> - 켬 · 끔과 Press depth는 기억했다가 다음에 켤 때 그대로 씁니다. 오른쪽 패널 Safety limits의 <kbd>Run press</kbd> 줄에도 지금 방식이 보입니다.
+
+### 방법 B. 탁셀 1 · 4 · 13 세 점 알려 주기
+
+센서가 기울어져 있거나 회전 방향을 정확히 모를 때 씁니다.
+
+1. 압자를 탁셀 1 위 2–3 mm에 맞추고 <kbd>Record P1</kbd>을 누릅니다.
+2. 탁셀 4 위에서 <kbd>Record P2</kbd>, 탁셀 13 위에서 <kbd>Record P3</kbd>을 누릅니다.
+3. <kbd>Auto-probe and build frame</kbd>을 누르면 세 점을 차례로 눌러 좌표계를 만듭니다.
+
+세 점을 맞출 때의 수평 오차가 그대로 탁셀 위치 오차가 됩니다. ±0.1 mm로 맞추면 끝 탁셀 오차가 약 0.1–0.2 mm입니다.
+
+### 결과 확인
+
+<kbd>Sensor frame</kbd> 카드에 기울기, 피치, 두 축 사이 각이 나옵니다. 경고가 있으면 빨간 글로 표시됩니다. 머리 막대가 `Frame · taught`로 바뀝니다.
+
+![티칭이 끝난 화면](guide_img/04_taught.png)
+
+_티칭이 끝난 화면. 머리 막대가 Frame · taught로 바뀌고, 왼쪽 Live에 센서 좌표(Sensor mm)와 ALIGN TOOL의 기울기·요 각이 표시됩니다. 가운데 그림의 번호가 측정 순서입니다._
+
+> [!CAUTION]
+> **티칭이 이상하면 측정하지 마세요.** 측정 중 `Indentation depth`나 `No contact` 정지가 나면 대부분 좌표계가 틀린 것입니다. 다시 티칭한 뒤 반드시 [공중에서 미리 확인](#check)부터 하세요.
+
+<a id="path"></a>
+## 07 측정 순서 정하기 (Path)
+
+가운데 4×4 그림에 측정 순서가 번호로 표시됩니다. 원하는 방법 하나를 쓰면 됩니다.
+
+| 방법 | 쓰는 법 |
+|---|---|
+| <kbd>Raster</kbd> · <kbd>Serpentine</kbd> · <kbd>Random</kbd> | 정해진 순서. Raster는 줄마다 왼쪽부터, Serpentine은 지그재그, Random은 무작위 |
+| <kbd>Click</kbd> | 그림에서 탁셀을 누르는 순서대로 |
+| 순서 입력 + <kbd>Apply</kbd> | `1-4, 8-5, 9-12, 16-13`처럼 번호와 범위를 적음 |
+| <kbd>Draw</kbd> | 그림 위에 끌어서 그리면 *Draw spacing*(기본 1 mm) 간격으로 점을 찍음. 탁셀 사이도 잴 수 있음 |
+| <kbd>Import…</kbd> | `taxel` 열, 또는 `u_mm,v_mm` 열(탁셀 1 중심 기준 mm)이 있는 파일 |
+| Points 탭 <kbd>Use as path</kbd> | 저장해 둔 위치들을 그 순서대로 경로로 씀 |
+
+<img src="guide_img/05_points.png" alt="Points 탭" width="426">
+
+_Points 탭. Save current로 지금 위치를 저장하고, 표에서 고른 뒤 Move to selected로 그 위치로 가거나 Use as path로 측정 경로로 씁니다. Start recording은 이동 궤적을 trace_NN.csv로 남깁니다._
+
+<kbd>▶ Preview</kbd>를 누르면 그림에서 순서대로 재생해 보여 줍니다. <kbd>Export…</kbd>로 경로를 CSV로 저장해 두면 다음에 <kbd>Import…</kbd>로 다시 쓸 수 있습니다.
+
+<a id="protocol"></a>
+## 08 누르는 힘 정하기 (Protocol)
+
+| 칸 | 뜻 | 기본값 |
+|---|---|---|
+| Force steps N | 차례로 누를 목표 힘. <kbd>+ Step</kbd>으로 추가, <kbd>− Remove</kbd>로 삭제 | 0.5, 1, 2, 3 |
+| Hold per step | 각 힘에서 유지하는 시간 | 3.00 s |
+| Ramp | 힘을 올리고 내리는 빠르기 | 1.00 N/s |
+| Hold after release | 힘을 0으로 푼 뒤 기다리는 시간 | 0.30 s |
+| Repeats | 경로 전체를 반복하는 횟수 | 1 × |
+
+- **히스테리시스**를 보려면 내려가는 단계도 넣습니다. 예: `0.5, 1, 2, 1, 0.5`
+- **반복성**은 Repeats가 2 이상이어야 계산됩니다.
+- 목표 힘은 정지 한계([안전 한계](#safety)의 누르는 힘 6 N)보다 충분히 낮게 둡니다.
+- Teach 탭에서 접촉 탐색을 끄면 힘 단계 대신 **정한 깊이**로 누릅니다. 이때 Force steps · Ramp는 쓰지 않고 카드 머리에 `no contact search`가 뜹니다([접촉 탐색 끄기](#search-off)).
+
+<a id="check"></a>
+## 09 공중에서 미리 확인
+
+1. <kbd>▶ Preview</kbd>: 그림에서 순서가 맞는지 봅니다.
+2. <kbd>Check reachability</kbd>: 모든 점이 로봇 안전 설정 안인지 로봇에게 물어봅니다. 안 되는 점은 그림에 **빨간색**으로 표시됩니다.
+3. <kbd>Dry run +5 mm</kbd>: 센서를 누르지 않고, 탁셀 위 **10 mm** 높이로 경로 전체를 한 번 돕니다. 압자가 실제 탁셀 위를 지나는지 눈으로 확인합니다.
+
+> [!WARNING]
+> **첫 이동에서 손목이 돌 수 있습니다.** 측정 자세는 압자 X를 탁셀 1→4 방향으로 맞춥니다. 티칭할 때의 압자 방향과 많이 다르면 첫 이동에서 손목이 크게 돕니다. Dry run에서 먼저 보이니 케이블 걸림을 확인하세요.
+
+<a id="run"></a>
+## 10 측정 실행
+
+1. 오른쪽 <kbd>▶ Start</kbd>를 누릅니다. 도달할 수 없는 점이 있으면 움직이기 전에 거부하고 빨간색으로 표시합니다.
+2. 진행 중에는 그림에 지금 탁셀(주황)과 끝난 탁셀(초록), 압자 위치가 표시됩니다. 그래프에서 힘이 계단 모양으로 올라가는지 봅니다.
+3. <kbd>Pause</kbd>: 지금 탁셀을 끝내고 5 mm 위에서 멈춥니다. 다시 누르면 이어서 잽니다.
+4. <kbd>Abort</kbd>: 지금 탁셀을 끝내고 측정을 끝냅니다. 비상정지가 아닙니다.
+
+![측정 중 화면](guide_img/07_running.png)
+
+_측정 중. 맨 위 CSV LOGGING 막대에 기록 시간과 행 수, 가운데 그림에 끝난 탁셀(초록)·지금 탁셀(주황)과 압자 위치(빨간 십자), 오른쪽 그래프에 계단 모양 힘(0.5 → 1 → 2 N)과 Cap 변화, 아래 EVENT LOG에 접촉 높이(h_um)와 단계가 나옵니다. 캡처용으로 유지 시간을 짧게 했습니다._
+
+> [!CAUTION]
+> **측정 중에 창을 닫지 마세요.** 작업 중에 창을 닫으면 로드셀을 끊기 전에 로봇을 E-STOP으로 세웁니다(`Program closed during a job`). 다음에 켜기 전에 펜던트에서 보호정지를 풀어야 합니다. 일시정지 중에 닫으면 측정만 중단합니다.
+
+<a id="stop"></a>
+## 11 정지 · 복구 · 이어하기
+
+정지는 세 가지 경로로 일어납니다.
+
+- **STOP 버튼 또는 Space**: 사용자가 직접
+- **안전 한계 초과**: 로드셀 값이 한계를 넘으면 자동 (아래 [안전 한계](#safety))
+- **하드웨어 비상정지 버튼**: 이때는 버튼을 풀고 펜던트에서 해제한 뒤 Recover
+
+정지 뒤 순서:
+
+1. 상태줄과 Event log에서 **정지 이유**를 읽습니다.
+2. 원인을 없앱니다. 예: 압자가 미끄러졌으면 위치를 확인합니다.
+3. <kbd>Recover</kbd>: 보호정지를 풀고, 로봇 제어 스크립트를 다시 올리고, 표면 반대쪽으로 **2 mm** 물러납니다. 눌린 채 멈췄어도 물러나는 동안은 지금 힘 + 0.3 N까지 허용합니다. 물러나는데 힘이 오히려 커지면 다시 정지합니다.
+4. <kbd>Resume run</kbd>: 끝낸 탁셀은 건너뛰고 중단된 탁셀부터 다시 잽니다.
+
+![E-STOP 직후 화면](guide_img/08_estop.png)
+
+_STOP(Space)을 누른 직후. 상태가 E-STOP으로 바뀌고 Recover 버튼이 켜집니다. 아래 상태줄과 EVENT LOG에 정지 이유가 나옵니다._
+
+로봇 보호정지는 멈춘 뒤 몇 초가 지나야 풀 수 있어서 Recover가 몇 초 걸릴 수 있습니다.
+
+<a id="results"></a>
+## 12 결과 파일과 분석
+
+기록 폴더(`runs\날짜_시각_이름`)에 생기는 파일:
+
+| 파일 | 내용 |
+|---|---|
+| `ft.csv` | 로드셀 샘플마다(200 Hz) Fx Fy Fz Tx Ty Tz, 과부하, 탁셀, 단계 |
+| `robot.csv` | 로봇 제어기 샘플마다(500 Hz) TCP 위치·자세, 속도, 관절, 센서 좌표(su, sv, sh) |
+| `sync.csv` | 로드셀 샘플마다 그 순간의 로봇 자세. 힘과 위치를 한 줄에서 쓰려면 이 파일 |
+| `cap.csv` | Cap 16채널 (실제 장비 모드에서는 아직 비어 있음) |
+| `events.csv` | 이동·접촉·단계·정지 같은 일과 시각 |
+| `meta.json` | 설정, 안전 한계, 센서 좌표계, 티칭 방법 |
+| `points.csv`, `trace_NN.csv` | Points 탭에서 저장한 위치와 궤적 기록 |
+
+`runs` 폴더는 GitHub에 올리지 않습니다(`.gitignore`). 실험 데이터는 따로 보관하세요.
+
+탁셀별 힘–정전용량 곡선, 감도, 직선성, 히스테리시스, 반복성, 크로스토크 보고서 만들기. 명령 창에서 폴더 이름을 바꿔 실행합니다:
+
+```bat
+.venv\Scripts\python -m analysis.report runs\폴더이름
+```
+
+`runs\폴더이름\report\report.html`을 브라우저로 엽니다. 요약 표만 다시 만들려면:
+
+```bat
+.venv\Scripts\python -m analysis.summarize runs\폴더이름
+```
+
+Ubuntu에서는 경로를 슬래시로 씁니다 (보고서 · 요약):
+
+```bash
+.venv/bin/python -m analysis.report runs/폴더이름
+.venv/bin/python -m analysis.summarize runs/폴더이름
+```
+
+<a id="safety"></a>
+## 13 안전 한계 (Safety 탭)
+
+장치 프로세스가 로드셀 샘플마다 검사하고, 넘으면 로봇을 바로 보호정지시킵니다. 화면이 멈춰도 동작합니다.
+
+| 항목 | 기본 한계 | 뜻 |
+|---|---|---|
+| 누르는 힘 | 6 N | 압자가 누르는 힘 |
+| 횡방향 힘 | 2 N | 옆으로 미는 힘. 미끄러짐이나 중심에서 벗어남 |
+| 토크 | 0.15 N·m | \|Tx\|, \|Ty\| |
+| 힘 상승률 | 200 N/s | 갑자기 세게 부딪힘 |
+| 압입 깊이 | 1.5 mm | 접촉한 곳에서 더 들어간 거리 |
+| 데이터 끊김 | 100 ms | 로드셀 값이 이 시간 동안 안 들어옴 |
+| 과부하 비트 | 0xFF | 로드셀이 보내는 과부하 표시 |
+| 경고 | 80 % | 누르는 힘이 한계의 80 %를 넘으면 멈추지 않고 알림만 |
+
+<img src="guide_img/06_safety.png" alt="Safety 탭" width="426">
+
+_Safety 탭. 위 LOAD-CELL LIMITS에서 한계를 바꾸고 Apply limits를 누릅니다. 시뮬레이션 모드는 누르는 힘 한계가 3 N으로 낮춰져 있고, 실제 장비 모드는 6 N(config.yaml)으로 시작합니다. 맨 아래 SIMULATION TESTS는 시뮬레이션 모드에만 있습니다._
+
+- 값을 바꾸고 <kbd>Apply limits</kbd>를 누릅니다. 움직이는 중에는 못 바꿉니다. 바꾼 값은 `events.csv`와 `meta.json`에 남습니다.
+- <kbd>Also watch while idle</kbd>(기본 켬): 프로그램이 로봇을 움직이지 않을 때(펜던트 조그, 프리드라이브)도 힘·횡력·토크·상승률·과부하를 봅니다.
+- 영점을 다시 잡는 약 0.15초 동안은 로드셀이 원래 값(툴 무게, 장착 예압)을 내므로 힘 검사를 쉽니다. 이때 로봇은 서 있고, 과부하·끊김·STOP은 그대로 봅니다. 이 로드셀은 원래 값이 횡력 30 N, Fz 27 N 정도라 꼭 필요합니다.
+- 데이터 끊김 동안에는 힘을 모르므로 2 mm/s로 누르던 중이면 최대 약 0.2 mm 더 들어갈 수 있습니다.
+
+<a id="trouble"></a>
+## 14 오류가 날 때
+
+| 화면 문구 | 뜻 | 할 일 |
+|---|---|---|
+| `Could not connect to 192.168.10.2` | PC가 로봇에 닿지 않음 | 이더넷 케이블, 로봇 부팅, 펜던트 네트워크 IP 확인. PC 이더넷이 192.168.10.x인지 확인 |
+| `Could not open the RFT on COM3` · `No data from the RFT` | 로드셀 포트를 못 열거나 데이터가 없음 | USB와 전원 확인. 장치 관리자에서 COM 번호가 바뀌었으면 `config.yaml`의 `rft.port` 수정. Ubuntu는 [Ubuntu에서만 나는 문제](#ubuntu-trouble) 참고 |
+| `Robot control script is not running` · `setTcp refused` | 로봇에 올린 제어 스크립트가 멈춤 | 펜던트가 **Remote**인지, 보호정지 상태가 아닌지 확인 후 다시 누르거나 Recover. 버튼을 누를 때 자동으로 다시 올라감 |
+| `Pose outside the safety limits` | 로봇 자체 안전 설정(안전 평면, 툴 위치, 관절 제한)이 그 자세를 막음 | <kbd>Scan robot boundary</kbd>로 어디가 막혔는지 그림으로 확인. 풀려면 펜던트 Installation → Safety에서 Planes · Tool Position · Joint Limits 수정 (프로그램에서는 풀 수 없음) |
+| `No contact after … mm of travel` | Max descent만큼 내려가도 센서에 닿지 않음 | 시작 높이가 너무 높았거나 좌표계가 틀림. 시작 높이를 낮추거나 Max descent를 늘림. 계속 나면 다시 티칭 |
+| `Indentation depth 1.50 mm > 1.50 mm` | 접촉점에서 1.5 mm 넘게 들어감 | 접촉 위치를 잘못 잡았을 가능성이 큼. 다시 티칭하고 Dry run으로 확인 |
+| `Press depth … is deeper than the indentation depth limit` | 접촉 탐색을 끈 측정의 Press depth가 압입 깊이 한계보다 깊음. 로봇은 움직이지 않음 | Press depth를 줄이거나, 정말 필요하면 Safety 탭에서 Indentation depth 한계를 올림 |
+| `Press force … > 6.00 N` · `Force rising … N/s` | 너무 세게 누르거나 부딪힘 | 원인 확인 후 Recover. 목표 힘이 높으면 낮춤 |
+| `Lateral force …` · `Torque …` | 옆으로 밀림, 미끄러짐, 탁셀 가장자리를 누름 | 압자 자세(Normal to sensor surface)와 탁셀 위치 확인 |
+| `Load-cell data gap … ms` | 로드셀 데이터가 100 ms 넘게 안 들어옴 | USB 케이블 확인. 다른 무거운 프로그램을 닫음 |
+| `Program closed during a job` | 작업 중에 창을 닫아 로봇을 세움 | 펜던트에서 보호정지를 푼 뒤 다시 켬 |
+| `Will not align while in contact` | 접촉 중에는 자세를 안 돌림 | +Z로 조금 올린 뒤 다시 |
+| `Waypoints outside the safety limits` | 경로 일부가 로봇 안전 설정 밖 | 빨간 점을 빼거나 펜던트 안전 설정 확인 |
+
+<a id="rft-test"></a>
+> [!TIP]
+> **로드셀만 따로 시험하기**: 로봇 없이 로드셀 수신률과 깨진 패킷만 볼 때 (10분):
+> ```bat
+> .venv\Scripts\python -m tools.rft_rate_test --port COM3 --seconds 600
+> ```
+> Ubuntu:
+> ```bash
+> .venv/bin/python -m tools.rft_rate_test --port /dev/ttyUSB0 --seconds 600
+> ```
+
+<a id="config"></a>
+## 15 설정 파일 (config.yaml)
+
+프로그램 폴더의 `config.yaml`을 메모장(Ubuntu: 텍스트 편집기)으로 열어 고칩니다. 고친 뒤에는 프로그램을 다시 켭니다. 지금 이 장비에 맞춘 주요 값입니다.
+
+| 항목 | 값 | 설명 |
+|---|---|---|
+| `ur.ip` | `192.168.10.2` | 로봇 IP |
+| `ur.freq` | `500` | UR5e는 500, CB3는 125 |
+| `ur.tcp` | `[-0.05, 0, 0.06, 0, 0, 0]` | 플랜지 → 압자 끝 [m]. 펜던트 TCP hexsenbig과 같게 |
+| `ur.payload_kg`, `ur.cog` | `0.35`, `[0, 0, 0.045]` | 툴 무게와 무게중심. 펜던트 Payload와 같게 맞출 것 |
+| `rft.port` | `COM3` | 로드셀 포트 (Windows) |
+| `rft.port_linux` | `/dev/ttyUSB0` | 로드셀 포트 (Ubuntu). [Ubuntu에서 쓰기](#ubuntu)의 5에서 확인 |
+| `rft.rate_hz` | `200` | 로드셀 출력 주기 (실측) |
+| `rft.press_sign` | `-1` | 압자를 손으로 눌렀을 때 Fz가 음수면 -1, 양수면 +1. Live 힘이 누를 때 양수로 나와야 함 |
+| `sensor.pitch_mm` | `6.0` | 탁셀 간격 |
+| `motion.f_contact` | `0.3` | 접촉 판정 힘 [N]. 로드셀 잡음이 ±0.15 N(최대 0.4 N)이라 0.1이면 공중에서 접촉으로 봄 |
+| `motion.contact_hold_s` | `0.03` | 접촉 판정 힘을 이 시간 동안 계속 넘어야 접촉 |
+| `motion.max_probe_travel` · `max_teach_travel` | `null` | 접촉을 찾으며 내려갈 최대 거리 [m]. null = 닿을 때까지. 화면의 Max descent로 바꾸면 그 값이 우선 |
+| `motion.z_safe` · `z_near` | `0.005` · `0.001` | 탁셀 위 대기 높이 · 빠른 하강이 끝나는 높이 [m] |
+| `motion.v_probe` | `0.001` | 접촉을 찾는 속도 [m/s] |
+| `motion.kp` | `0.0004` | 힘 제어 이득 [m/s per N]. 힘이 출렁이면 낮추고, 너무 느리면 조금씩 올림 |
+| `safety.*` | 위 안전 한계 표 | 프로그램을 켤 때의 기본 한계. 실행 중에는 Safety 탭에서 바꿈 |
+| `protocol.*` | 0.5, 1, 2, 3 N … | 켤 때 Protocol 칸에 채워지는 값 |
+| `protocol.contact_search` · `press_depth` | `true` · `0.0003` | 접촉 탐색 켬 · 끔과 끈 때 누르는 깊이 [m]의 처음 값. 화면에서 바꾸면 그 값을 기억해 우선 |
+| `logging.root` · `name` | `runs` · `session` | 기본 저장 폴더와 이름 |
+
+<a id="ubuntu"></a>
+## 16 Ubuntu에서 쓰기
+
+같은 프로그램과 같은 `config.yaml`을 Ubuntu 22.04.5 LTS에서도 씁니다. 처음 한 번 아래 준비를 하고, 그다음부터는 [프로그램 켜기](#launch)의 Ubuntu 명령으로 켭니다. 앞 장의 명령은 Windows 기준이니 아래 표대로 바꿔 씁니다.
+
+> [!WARNING]
+> **Ubuntu에서는 아직 실제 장비로 돌려 보지 않았습니다.** 처음에는 시뮬레이션(`./run_gui.sh`)으로 전체 흐름을 한 번 돌리고, 실제 장비는 [첫 동작 확인](#first)부터 낮은 속도로 합니다.
 
 | | Windows | Ubuntu |
 |---|---|---|
-| GUI 실행 | `run_gui.bat` | `./run_gui.sh` |
+| 명령 창 열기 | 탐색기 주소창에 `cmd` | 파일에서 폴더 빈 곳 오른쪽 클릭 → 터미널에서 열기 |
+| 프로그램 켜기 | `run_gui.bat` | `./run_gui.sh` |
 | Python | `.venv\Scripts\python` | `.venv/bin/python` |
-| 로드셀 포트 | `rft.port` (COM3) | `rft.port_linux` (/dev/ttyUSB0) |
-| 장치 프로세스 우선순위 | '높음' 클래스 | nice −10 (아래 4에서 허락해야 함) |
-| GUI 글꼴 | Segoe UI · Cascadia Mono | Ubuntu · DejaVu Sans Mono (한글은 Noto Sans CJK) |
-| 저장 폴더·이름 기억 (QSettings) | 레지스트리 | `~/.config/CapChar/CapChar.conf` |
-| **Open folder** | 탐색기 | 파일 (기본 파일 관리자) |
+| 폴더 경로 | `runs\폴더이름` | `runs/폴더이름` |
+| 로드셀 포트 | `rft.port` = `COM3` | `rft.port_linux` = `/dev/ttyUSB0` |
+| 장치 프로세스 우선순위 | '높음' | nice −10 (아래 4에서 허락해야 함) |
+| 화면 글꼴 | Segoe UI · Cascadia Mono | Ubuntu · DejaVu Sans Mono (한글은 Noto Sans CJK) |
+| 저장 폴더·이름 기억 | Windows 사용자 설정 | `~/.config/CapChar/CapChar.conf` |
+| <kbd>Open folder</kbd> | 탐색기 | 파일 (기본 파일 관리자) |
 
-1. **복사**: `.venv`와 `.venv_from_other_pc`는 Windows용이라 쓸 수 없습니다. 빼고 복사하거나, 복사했으면 Ubuntu에서 지웁니다 (`rm -rf .venv .venv_from_other_pc`).
-2. **시스템 패키지** (한 번). `libxcb-cursor0`가 없으면 Qt 6.7이 X11 세션에서 `Could not load the Qt platform plugin "xcb"`를 내고 켜지지 않습니다. 글꼴은 GUI 이벤트 창과 `analysis.report` 그림의 한글용입니다.
+### 처음 한 번 준비
 
+1. **폴더 받기**: GitHub에서 받습니다(`git clone https://github.com/YechanE/capchar.git`). Windows PC의 폴더를 복사해 왔다면 `.venv`와 `.venv_from_other_pc` 폴더는 Windows용이라 Ubuntu에서 쓸 수 없으니, 프로그램 폴더의 터미널에서 지웁니다.
    ```bash
-   sudo apt update
-   sudo apt install -y python3-venv python3-pip libxcb-cursor0 fonts-noto-cjk fonts-nanum
+   rm -rf .venv .venv_from_other_pc
    ```
-3. **venv** (이 폴더에서). Anaconda 없이 시스템 Python 3.10으로 새로 만들므로 `--system-site-packages`는 쓰지 않습니다. ur_rtde 1.6은 Python 3.10용 Linux wheel이 있어 컴파일 없이 설치됩니다.
-
+2. **필요한 패키지 설치**: `libxcb-cursor0`가 없으면 프로그램 창이 뜨지 않습니다 (터미널에 `Could not load the Qt platform plugin "xcb"`). 글꼴은 화면 Event log와 분석 보고서 그림의 한글용입니다.
+   ```bash
+   sudo apt update && sudo apt install -y python3-venv python3-pip libxcb-cursor0 fonts-noto-cjk fonts-nanum
+   ```
+3. **Python 환경 만들기** (프로그램 폴더의 터미널에서): Ubuntu에 들어 있는 Python 3.10으로 새로 만듭니다. 인터넷이 필요하고 몇 분 걸립니다. 로봇 연결용 ur_rtde도 컴파일 없이 설치됩니다.
    ```bash
    python3 -m venv .venv
    .venv/bin/python -m pip install --upgrade pip
    .venv/bin/python -m pip install -r requirements.txt
    ```
-4. **직렬 포트 권한과 우선순위** (한 번, 로그아웃 후 다시 로그인해야 적용):
-
+4. **로드셀 포트 권한과 우선순위 허락**: 아래 두 명령을 실행한 뒤 **로그아웃했다가 다시 로그인**해야 적용됩니다.
    ```bash
    sudo usermod -aG dialout $USER
    echo "$USER - nice -10" | sudo tee /etc/security/limits.d/capchar.conf
    ```
-   nice 권한이 없어도 프로그램은 돌지만 장치 프로세스가 보통 우선순위로 돌고, `meta.json`의 `device_process_priority`가 `unchanged (nice -10 not permitted)`로 남습니다 (Windows와 달리 PC가 바쁠 때 끊김 정지가 날 수 있음). 적용되면 `nice -10`입니다. 다시 로그인한 뒤 새 터미널에서 `groups`에 `dialout`이 있고 `ulimit -e`가 30이면 둘 다 적용된 것입니다 (아니면 재부팅).
-   ur_rtde가 시작할 때 실시간 우선순위를 얻지 못했다는 경고를 내면 같은 파일에 `$USER - rtprio 99` 줄도 넣습니다.
-5. **로드셀 포트 확인**: USB를 꽂고 `ls -l /dev/serial/by-id/`로 이름을 보고 `config.yaml`의 `rft.port_linux`에 넣습니다 (`/dev/ttyUSB0` 또는 `/dev/serial/by-id/usb-FTDI_…`; 뒤엣것은 꽂는 순서가 바뀌어도 그대로). 꽂자마자 `/dev/ttyUSB0`가 사라지면 Ubuntu 22.04의 점자 단말 서비스(brltty)가 FTDI 장치를 가져간 것이므로 `sudo apt remove brltty` 후 다시 꽂습니다.
-6. **USB latency timer** (`tools.rft_rate_test`에서 묶음 간격이 8 ms를 넘을 때): Linux FTDI 드라이버 기본값은 16 ms입니다. 1 ms로 고정하려면 아래 규칙을 넣고 USB를 다시 꽂습니다. `cat /sys/bus/usb-serial/devices/ttyUSB0/latency_timer`가 1이면 적용된 것입니다.
+   다시 로그인한 뒤 새 터미널에서 `groups`에 `dialout`이 있고 `ulimit -e`가 `30`이면 둘 다 적용된 것입니다 (아니면 재부팅).
 
+   우선순위를 허락하지 않아도 프로그램은 돌지만, 장치 프로세스가 보통 우선순위로 돌아 PC가 바쁠 때 `Load-cell data gap` 정지가 날 수 있습니다. 기록 폴더의 `meta.json`에서 `device_process_priority`가 `nice -10`이면 적용된 것이고, `unchanged (nice -10 not permitted)`면 안 된 것입니다.
+
+   ur_rtde가 켤 때 실시간 우선순위를 얻지 못했다는 경고를 내면 같은 파일에 `$USER - rtprio 99` 줄도 넣습니다.
+5. **로드셀 포트 이름 확인**: USB를 꽂고 아래 명령으로 이름을 본 뒤 `config.yaml`의 `rft.port_linux`에 넣습니다. `/dev/ttyUSB0` 또는 `/dev/serial/by-id/usb-FTDI_…`를 쓰며, 뒤엣것은 USB를 꽂는 순서가 바뀌어도 그대로입니다.
    ```bash
-   echo 'ACTION=="add", SUBSYSTEM=="usb-serial", DRIVER=="ftdi_sio", ATTR{latency_timer}="1"' | sudo tee /etc/udev/rules.d/99-ftdi-latency.rules
-   sudo udevadm control --reload-rules
+   ls -l /dev/serial/by-id/
    ```
-7. **UR 네트워크**: 로봇과 연결한 유선 랜에 같은 대역의 고정 IP를 줍니다 (설정 → 네트워크 → 유선 → IPv4 → 수동, 예: `192.168.10.100` / `255.255.255.0`). `ping 192.168.10.2`로 확인합니다.
-8. **실행**: `run_gui.sh`에 실행 권한이 없으면 `chmod +x run_gui.sh` (또는 `bash run_gui.sh`).
-
+   꽂자마자 `/dev/ttyUSB0`가 사라지면 Ubuntu 22.04의 점자 단말 서비스(brltty)가 FTDI 장치를 가져간 것입니다. `sudo apt remove brltty` 후 다시 꽂습니다.
+6. **USB 지연 줄이기** (필요할 때만): [로드셀만 따로 시험하기](#rft-test)에서 묶음 간격이 8 ms를 넘으면 합니다. Linux FTDI 드라이버 기본값은 16 ms인데, 아래 규칙을 넣으면 1 ms로 고정됩니다.
    ```bash
-   ./run_gui.sh
-   ./run_gui.sh --hardware
+   echo 'ACTION=="add", SUBSYSTEM=="usb-serial", DRIVER=="ftdi_sio", ATTR{latency_timer}="1"' | sudo tee /etc/udev/rules.d/99-ftdi-latency.rules && sudo udevadm control --reload-rules
    ```
+   USB를 다시 꽂은 뒤 `cat /sys/bus/usb-serial/devices/ttyUSB0/latency_timer`가 `1`이면 적용된 것입니다.
+7. **로봇 네트워크**: 로봇과 연결한 유선 랜을 설정 → 네트워크 → 유선 → IPv4 → 수동으로 바꾸고, 주소 `192.168.10.100`, 넷마스크 `255.255.255.0`을 넣습니다. `ping 192.168.10.2`로 확인합니다.
+8. **켜기**: [프로그램 켜기](#launch)의 Ubuntu 명령으로 켭니다. `Permission denied`가 나면 실행 권한을 한 번 줍니다: `chmod +x run_gui.sh` (또는 `bash run_gui.sh`로 켬).
 
-아래 명령들은 Windows 기준입니다. Ubuntu에서는 `.venv\Scripts\python`을 `.venv/bin/python`으로, `runs\폴더`를 `runs/폴더`로, `--port COM5`를 `--port /dev/ttyUSB0`으로 바꿉니다.
-matplotlib은 글꼴 목록을 처음 실행할 때 저장해 두므로, 한글 글꼴을 나중에 설치했다면 `rm -rf ~/.cache/matplotlib` 후 다시 실행합니다.
+<a id="ubuntu-trouble"></a>
+### Ubuntu에서만 나는 문제
 
-## GUI (이 폴더에서)
+| 증상 | 할 일 |
+|---|---|
+| 창이 안 뜨고 터미널에 `Could not load the Qt platform plugin "xcb"` | 위 2의 패키지 설치 (`libxcb-cursor0`) |
+| `Could not open the RFT on /dev/ttyUSB0`, 터미널에 `Permission denied` | 위 4의 `dialout` 그룹 추가 후 다시 로그인 |
+| 같은 문구, 터미널에 `Could not exclusively lock port` | 앞서 켠 CapChar가 아직 포트를 쥐고 있음. 이전 창과 터미널을 모두 닫고 다시 켬 |
+| 같은 문구, 터미널에 `No such file or directory` | 위 5로 포트 이름 확인. 꽂자마자 사라지면 brltty 제거 |
+| 분석 보고서 그림의 한글이 네모로 나옴 | 위 2의 글꼴 설치 후 `rm -rf ~/.cache/matplotlib` 하고 다시 실행 (matplotlib이 처음 실행 때 글꼴 목록을 저장해 둠) |
 
-가짜 장치로 GUI 실행 (하드웨어 없이 전체 흐름):
+---
 
-```bash
-.venv\Scripts\python main.py
-```
-
-실제 장비 (`config.yaml`의 IP·포트 확인 후, 아직 미시험):
-
-```bash
-.venv\Scripts\python main.py --hardware
-```
-
-화면 글은 영어입니다. 머리 막대에 모드(SIMULATION / HARDWARE), 장치 상태(Robot · Load cell · Cap · Frame), 실행 상태, **STOP**(Space)이 늘 보입니다.
-
-가짜 장치에서 한 번 돌려 보는 순서:
-1. 왼쪽 **Teach** 탭: **Fill with simulated rough positions** → **Auto-probe and build frame**. 실제 장비에서는 조그나 티치펜던트로 탁셀 1·4·13 위 2–3 mm에 맞추고 **Record P1–P3**를 누릅니다.
-2. 가운데 **Path**: 프리셋(**Raster · Serpentine · Random**), **Click**(탁셀을 누른 순서), 순서 입력(`1-4, 8-5`) + **Apply**, **Draw**(끌어서 그리면 *Draw spacing* 간격으로 점을 찍음), **Import CSV**(`taxel` 또는 `u_mm,v_mm` 열).
-3. **▶ Preview**로 순서를 확인하고, **Check reachability** 또는 **Dry run +5 mm**로 공중에서 한 번 돌려 봅니다.
-4. 오른쪽 **Run**: **▶ Start**. 도달할 수 없는 점이 있으면 움직이기 전에 거부하고 그리드에 빨간색으로 표시합니다.
-5. **STOP**(또는 Space) → 원인 확인 → **Recover** → **Resume run**. **Safety** 탭의 *Simulation tests*로 충돌(+5 N), 경고만 나는 천천히 누르기, 4열 도달 불가를 시험할 수 있습니다.
-
-### CSV 기록 시작 · 정지와 저장 경로 (위쪽 CSV LOGGING 막대)
-
-- **Save to**: 저장 폴더. **Browse…**로 고르거나 직접 입력합니다. 없는 폴더면 만듭니다.
-- **Name**: 세션 이름. **Start logging**을 누를 때마다 `<저장 폴더>/<날짜_시각>_<이름>/`에 새 폴더를 만들고 `ft.csv`, `robot.csv`, `cap.csv`, `events.csv`, `meta.json`(+ `points.csv`, `trace_NN.csv`)을 씁니다.
-- **Stop logging**: 파일을 닫고, 이어서 `sync.csv`(로드셀 샘플마다 로봇 자세)를 만듭니다. 막대에 "Saved · sync.csv N rows"가 뜨면 끝난 것입니다. 큰 기록은 몇 초 걸리지만 그동안에도 STOP과 안전 감시는 그대로 동작합니다(별도 스레드).
-- 기록 중에는 경과 시간과 행 수가 보이고, 머리 막대에 *Logging · on*, 아래 상태줄에 지금 폴더가 나옵니다. **Open folder**는 탐색기(Ubuntu: 파일)로 엽니다.
-- 저장 폴더와 이름은 기억했다가 다음에 켤 때 다시 채웁니다 (사용자 설정, QSettings "CapChar". Ubuntu는 `~/.config/CapChar/CapChar.conf`).
-- 기록이 꺼진 상태에서 **Start**나 **Dry run**을 누르면 먼저 묻습니다: *Yes* = 기록을 켜고 실행, *No* = 기록 없이 실행, *Cancel* = 취소. 경로·프로토콜·센서 좌표계는 새 폴더의 `meta.json`에 들어갑니다.
-- 꺼져 있는 동안의 데이터는 저장하지 않습니다. 이벤트 창, 그래프, 안전 감시는 기록과 상관없이 늘 동작합니다. 궤적 기록(trace)은 기록 중에만 쓸 수 있고, 위치 저장은 꺼져 있으면 표에만 남습니다.
-- `config.yaml`의 `logging:` — `root`(기본 저장 폴더, 기본 `runs`), `name`(기본 이름), `autostart`(true면 켜자마자 기록 시작, 기본 false).
-- 장치 프로세스는 Windows '높음' 우선순위(Ubuntu: nice −10, 허락 필요)로 돕니다 (`device_priority: high`가 기본). PC가 바쁠 때 RFT 수신이 밀려 끊김 정지가 나는 것을 막으려는 것입니다. 끊김 정지 기준은 100 ms입니다 (`safety.stale_s`; 20 ms에서는 PC가 잠깐 밀릴 때 20–54 ms 헛정지가 났음).
-
-### 왼쪽 탭: Move · Teach · Points · Safety
-
-**로드셀 한계 정지 (Safety 탭)**
-- *Load-cell limits*에서 누르는 힘, 횡방향 힘, 토크, 힘 상승률, 압입 깊이를 바꾸고 **Apply limits** (움직이는 중에는 막힘). 바꾼 값은 `events.csv`와 `meta.json`에 남습니다.
-- **경고** (*Warn at*, 기본 80 %): 넘으면 멈추지 않고 상태줄·이벤트 창에 알립니다. *Live* 카드의 막대가 파랑 → 주황 → 빨강으로 바뀌고 그래프에 stop · warn 선이 있습니다.
-- **Also watch while idle** (기본 켬, `config.yaml`의 `watch_idle`): 이 프로그램이 로봇을 움직이지 않을 때도(프리드라이브, 티치펜던트 조그) 힘 · 횡력 · 토크 · 상승률 · 과부하를 넘으면 로봇을 보호정지시킵니다. 데이터 끊김과 압입 깊이는 이 프로그램이 움직일 때만 봅니다.
-- 판단은 장치 프로세스의 RFT 수신 스레드가 1 kHz 샘플마다 합니다. GUI가 멈춰도 동작합니다.
-- **바이어스를 껐다 켜는 동안** (시작할 때, 티칭 프로빙과 탁셀마다 약 0.15 s, 로봇이 서 있을 때만): 센서가 툴 무게 · 장착 예압이 든 원래 값을 내므로 힘 · 횡력 · 토크 · 상승률은 보지 않고 과부하 · 끊김 · STOP만 봅니다. 그렇지 않으면 원래 값이 1 N만 넘어도 바이어스 계단이 힘 급상승으로 잡혀 정지합니다.
-- **Recover**: 눌린 채 정지해 힘이 아직 한계를 넘어 있으면, 후퇴하는 동안만 그 값 + 0.3 N(토크 + 0.02 N·m)까지 허용합니다. 후퇴하면서 힘이 오히려 커지면 정지합니다.
-
-**좌표 기록과 로드셀 동기화 (Points 탭)**
-- `robot.csv`: 프로그램이 켜져 있는 동안 늘, **로봇 제어기 샘플마다 한 줄** (UR5e 500 Hz, CB3 125 Hz). 베이스 `x … rz`, 속도, 관절 `q0 … q5`(실제 UR만; 가짜 로봇은 빈칸), 티칭 뒤에는 센서 좌표 `su, sv, sh` [mm]와 기울기 `tilt_v`, `tilt_s`, `yaw` [°].
-  - 시각 열 세 개: `t` = PC가 읽은 때, `t_ctrl` = 로봇 제어기 시각, `t_sync` = **그 자세였던 PC 시각**. `ft.csv`의 `t`와 같은 시계라 바로 비교할 수 있습니다.
-- `sync.csv` (Stop logging을 누르거나 프로그램을 닫을 때 자동): **로드셀 샘플(1 kHz)마다 한 줄**, 그 순간의 로봇 자세(위치는 선형, 회전은 Slerp 보간), 센서 좌표, 가장 가까운 로봇 샘플과의 간격 `robot_gap_ms`. 힘과 위치를 같은 행에서 바로 쓰려면 이 파일을 씁니다. 지난 기록도 다시 만들 수 있습니다:
-
-  ```bash
-  .venv\Scripts\python -c "from core.sync import make_synced; print(make_synced(r'runs\<폴더>'))"
-  ```
-- 맞추는 방법 (`core/sync.py`): 제어기 시각과 PC가 읽은 시각의 차이에서 최근 2 s 동안의 최솟값을 시계 차이로 씁니다(읽기 지연이 가장 작았던 샘플 기준). 가짜 장치에서 2 mm/s로 패드를 누르며 힘이 말하는 깊이와 `sync.csv`의 높이를 비교했을 때 시각 오차 중앙값은 약 +0.4–0.5 ms였습니다.
-- 실제 장비에서는 RFT USB 지연과 RTDE 지연을 한 번 재서 `config.yaml`의 `sync.rft_latency_s`, `sync.robot_latency_s`에 넣으면 그만큼 보정합니다 (기본 0).
-- **Save current** → `points.csv` (이름, 자세, 관절, 센서 좌표). 표에서 고르고 **Move to selected**를 누르면 3 mm 올라갔다가 그 위로 옮긴 뒤 내려갑니다. **Use as path**는 저장한 점들을 그 순서대로 측정 경로로 씁니다.
-- **Start / Stop recording** → `trace_01.csv`, `trace_02.csv` … (`robot.csv`와 같은 열, 그 구간만). 기록 중에는 머리 막대에 ● REC가 보입니다.
-
-**수직 · 수평 맞추기 (Move 탭)**
-- **Normal to sensor surface**: TCP 위치는 그대로 두고 압자만 돌려 툴 Z = 표면 법선 반대, 툴 X = 탁셀 1 → 4 방향으로 맞춥니다. 측정 때 쓰는 자세와 같습니다 (티칭 뒤).
-- **Vertical to robot base**: 툴 Z = 베이스 −Z, 요 각은 그대로. 티칭 전 첫 설치용입니다.
-- 접촉 중이면 거부합니다. 회전 각 제한은 없습니다 (크게 돌 때 케이블 주의).
-- 실시간 표시: *Tilt from vertical*, *Tilt from surface normal*, *Yaw to taxel row*, 센서 좌표. 0.05° 안이면 ✓.
-- *Jog*를 **Sensor frame**으로 바꾸면 ±u · ±v는 표면과 평행하게(높이 그대로), ±n은 법선 방향으로 움직입니다.
-- 실제 UR의 순수 회전 `moveL` 속도는 아직 확인하지 않았습니다. 정렬은 속도 값 0.02를 씁니다(가짜 로봇에서는 0.02 rad/s). 첫 실제 시험에서 회전 속도를 보고 조정합니다.
-
-**접촉 탐색 켬 · 끔 (Teach 탭 *Contact search*의 On)**
-- **On** (기본): 탁셀마다 표면 1 mm 위에서 천천히 내려가 접촉(0.3 N, 30 ms)을 찾고, *Protocol*의 힘 단계대로 누릅니다. *Max descent*가 그 탐색 거리를 제한합니다 (0 = 제한 없음).
-- **Off**: 접촉을 찾지 않고 탁셀마다 티칭한 표면에서 *Press depth*만큼 아래까지 곧장(1 mm/s) 내려가 *Hold per step* 동안 머문 뒤 1 mm 위로 올라와 *Hold after release*만큼 기다리고, 다음 점으로 갑니다. 힘 제어가 없어 힘은 표면 높이와 센서 강성으로 정해집니다. 힘 단계 · 램프는 쓰지 않고 *Protocol* 카드에서 회색이 됩니다.
-  - *Press depth*가 압입 깊이 한계(Safety 탭, 기본 1.5 mm)보다 깊으면 시작하지 않습니다. 힘 · 횡력 · 상승률 한계는 그대로 로봇을 세웁니다.
-  - 깊이는 티칭한 표면 기준입니다. 한 점 티칭은 센서가 바닥과 평행하다고 보므로, 센서가 기울어 있으면 높은 쪽 탁셀이 더 깊이 눌립니다. 이 모드에서는 세 점 티칭을 권합니다.
-  - 티칭 자동 프로빙은 켬 · 끔과 상관없이 늘 접촉을 찾습니다 (표면 높이를 재는 방법이라).
-  - `events.csv`에는 CONTACT 없이 PRESS → HOLD → RELEASE가 남고, `RUN_START` 메모와 `meta.json`의 `protocol`(`contact_search`, `press_depth` [m])에 모드가 남습니다. `analysis.summarize`는 HOLD 구간을 그대로 요약하며 `target_N`은 빈칸입니다.
-  - 켬 · 끔과 깊이는 기억했다가 다음에 켤 때 다시 채웁니다. `config.yaml`의 `protocol.contact_search`, `protocol.press_depth`는 처음 값입니다.
-
-### 왜 장치를 별도 프로세스로 뺐나
-
-처음에는 GUI와 장치 스레드를 한 프로세스에 두었습니다. 그런데 Qt가 창을 처음 그리거나 글꼴을 준비하는 동안 다른 Python 스레드가 300–500 ms씩 멈췄습니다(Windows에서 실측). 그 사이 RFT 수신, 끊김 감시, watchdog kick이 모두 멈추면서 티칭 중에 "데이터 끊김 412 ms" 정지와 RTDE watchdog 정지가 실제로 났습니다.
-그래서 RFT 수신·SafetyMonitor·실행 스레드·로거를 `core/rig_process.py`의 별도 프로세스로 옮겼습니다. GUI는 파이프로 명령을 보내고 30 Hz로 그래프 데이터를 받습니다.
-- GUI가 3초 동안 멈춰도 측정이 끝까지 정상으로 끝나는 것을 시험했습니다.
-- STOP 버튼은 장치 프로세스의 명령 스레드가 바로 `safety.trip()`을 부릅니다 (실행 스레드를 거치지 않음).
-- GUI 프로세스가 죽으면 장치 프로세스가 로봇을 세우고(`TRIP: GUI 프로세스 연결 끊김`) 장치를 닫은 뒤 종료합니다.
-- 작업 중(측정 · 티칭 · 이동)에 창을 닫으면 RFT를 끊기 전에 E-STOP으로 로봇부터 세웁니다 (`Program closed during a job`, 다음에 켜기 전에 티치펜던트에서 보호정지를 풀어야 함). 일시정지 중이면 측정만 중단하고 E-STOP은 걸지 않습니다.
-- GUI가 멈춘 동안에는 화면의 STOP 버튼도 눌리지 않습니다. 하드웨어 비상정지 버튼은 늘 손 닿는 곳에 둡니다.
-
-## 실행 (이 폴더에서)
-
-```bash
-.venv\Scripts\python -m unittest discover -s tests -t . -v
-```
-
-```bash
-.venv\Scripts\python -m tools.demo_mock
-```
-
-```bash
-.venv\Scripts\python -m tools.demo_mock --fault unplug
-```
-
-```bash
-.venv\Scripts\python -m tools.demo_mock --fault hang
-```
-
-16탁셀 전체 측정 (약 1분 30초, 결과는 `runs/<날짜_시각>_mock16/`):
-
-```bash
-.venv\Scripts\python -m tools.run_mock_scenario
-```
-
-7번째 탁셀에서 충돌 → 비상정지 → 복구 → 이어서 측정:
-
-```bash
-.venv\Scripts\python -m tools.run_mock_scenario --estop-at 7
-```
-
-측정 폴더 요약만 다시 만들기:
-
-```bash
-.venv\Scripts\python -m analysis.summarize runs\2026-10-23_092534_mock16
-```
-
-P7 분석: 가압·제하 계단 0.5→1→2→1→0.5 N × 3회, 가상 히스테리시스 η = 0.2로 측정 (약 7분):
-
-```bash
-.venv\Scripts\python -m tools.run_mock_scenario --updown --repeats 3 --hyst 0.2 --hold 1.0
-```
-
-측정 폴더에서 보고서 만들기 (`report/report.html`, `characterization.csv`, `crosstalk_matrix.csv`, 그림 2장):
-
-```bash
-.venv\Scripts\python -m analysis.report runs6-10-23_104959_mock16
-```
-
-히스테리시스는 제하 단계가 있는 프로토콜(GUI 프로토콜 표에 0.5, 1, 2, 1, 0.5처럼 입력)에서만, 반복성은 반복 2회 이상에서만 나옵니다.
-
-실제 RFT를 COM5에 연결했을 때 (P1 완료 기준: 10분 동안 깨진 패킷·묶음 간격 기록):
-
-```bash
-.venv\Scripts\python -m tools.rft_rate_test --port COM5 --seconds 600
-```
-
-## 실제 장비에 쓰기 전에 확인할 것
-
-- **press_sign**: 압자를 손으로 눌렀을 때 Fz가 음수면 -1, 양수면 +1.
-- **출력 주기 코드** (명령 15): 매뉴얼 표에서 1 kHz에 해당하는 값. 모르면 보내지 않습니다.
-- **과부하 바이트**(data[13]) 비트 정의 → `SafetyLimits.overload_mask`. 평소에도 켜져 있는 비트가 있으면 마스크에서 빼야 합니다.
-- **USB latency timer**: `rft_rate_test`에서 묶음 간격이 8 ms를 넘으면 FTDI 설정을 1 ms로.
-- **UR**: e-Series는 원격 제어 모드. `URRobot(ip, 125)` (CB3) 또는 `URRobot(ip, 500)` (UR5e).
-- 가짜 장치의 동작(명령 15 응답 여부, 보호정지 해제 대기 5 s 등)은 실제와 다를 수 있습니다. 실제 장비 첫 시험은 계획서 §9의 시험 순서대로 낮은 속도에서.
-- **힘 제어 이득 `MotionConfig.kp`**: 기본 0.4 mm/s per N. 가짜 장치 시나리오는 강성 8 N/mm에 맞춰 1.5 mm/s per N을 썼습니다. 실제 센서에서는 기본값에서 시작해 진동이 없는 범위에서 올립니다.
-- **티칭 정확도**: 세 점을 조그로 맞출 때의 수평 오차가 그대로 16개 위치 오차가 됩니다 (±0.1 mm면 끝 탁셀 약 0.1–0.2 mm). 프로빙 속도가 빠를수록 높이 오차가 커지므로 실제로는 기본 0.5 mm/s를 씁니다.
-- 실행 스레드는 작업이 없을 때도 watchdog을 kick합니다. GUI는 로봇 메서드를 직접 부르지 않고 `RigProxy.call(...)`로 장치 프로세스에 넘깁니다 (장치 프로세스 안에서는 `exp.submit(...)`).
-- **프리드라이브**: 가짜 로봇에 없어서 GUI 버튼을 만들지 않았습니다. 티칭 위치는 티치펜던트 프리드라이브나 GUI 조그로 맞춥니다.
-- **Cap 수신**: MCU 출력 형식을 몰라 실제 수신 클래스가 아직 없습니다. 실제 장비 모드에서는 Cap 그래프가 비어 있습니다.
-- **프로토콜 표**: `Protocol`이 유지·램프를 모든 단계에 같은 값으로 쓰므로 표에는 목표 힘만 있고, 유지·램프는 아래 칸 하나씩입니다.
+<sub>CapChar · 2026-10-26 실제 장비(UR5e, RFT on COM3)에서 확인한 값 기준. Ubuntu 절차(16장)는 아직 실제 Ubuntu PC에서 확인하지 않았습니다.</sub>
