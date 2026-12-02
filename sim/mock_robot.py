@@ -51,6 +51,7 @@ class SimArm:
         self.tcp_offset = [0.0] * 6
         self.payload = (0.0, [0.0, 0.0, 0.0])
         self.script_running = True
+        self.remote_control = True
         self.protective_stopped = False
         self._pstop_t = 0.0
         self.emergency_stopped = False
@@ -298,6 +299,7 @@ class SimArm:
 class MockRTDEControl:
     def __init__(self, arm: SimArm, hostname: str, frequency: float = -1.0):
         self.arm = arm
+        self._connected = True
         self.dt = 1.0 / frequency if frequency and frequency > 0 else arm.dt
 
     def setTcp(self, tcp):
@@ -365,18 +367,36 @@ class MockRTDEControl:
                 time.sleep(remaining - 0.001)
 
     def isProgramRunning(self):
-        return self.arm.script_running
+        return self._connected and self.arm.script_running
+
+    def isConnected(self):
+        return self._connected
+
+    def reconnect(self):
+        if not self.arm.remote_control:
+            return False
+        self._connected = True
+        return True
 
     def stopScript(self):
         self.arm.stop_script()
 
     def disconnect(self):
-        pass
+        self._connected = False
+        self.arm.stop_script()
 
 
 class MockRTDEReceive:
     def __init__(self, arm: SimArm, hostname: str, frequency: float = -1.0):
         self.arm = arm
+        self._connected = True
+
+    def isConnected(self):
+        return self._connected
+
+    def reconnect(self):
+        self._connected = True
+        return True
 
     def getActualTCPPose(self):
         return self.arm.snapshot()[0]
@@ -397,7 +417,7 @@ class MockRTDEReceive:
         return self.arm.emergency_stopped
 
     def disconnect(self):
-        pass
+        self._connected = False
 
 
 class MockDashboard:
@@ -410,6 +430,9 @@ class MockDashboard:
 
     def isConnected(self):
         return self._connected
+
+    def isInRemoteControl(self):
+        return self.arm.remote_control
 
     def closeSafetyPopup(self):
         pass

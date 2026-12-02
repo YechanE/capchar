@@ -17,6 +17,28 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parent
 
 
+def app_settings(root: pathlib.Path = ROOT, shared=None):
+    """이 폴더 전용 설정 (root/settings.ini). 앱 폴더를 복사해도 원본과 설정·저장 폴더를 나눠 쓴다.
+
+    처음 켤 때는 사용자 공통 설정(QSettings "CapChar")을 가져오되, 다른 폴더를 가리키는 로그 저장 위치는 뺀다
+    (기본값인 이 폴더의 runs로 저장).
+    """
+    from PySide6.QtCore import QSettings
+
+    path = root / "settings.ini"
+    fresh = not path.exists()
+    s = QSettings(str(path), QSettings.IniFormat)
+    if fresh:
+        shared = shared if shared is not None else QSettings("CapChar", "CapChar")
+        for k in shared.allKeys():
+            s.setValue(k, shared.value(k))
+        log_root = str(s.value("log_root", "") or "")
+        if log_root and not pathlib.Path(log_root).resolve().is_relative_to(root.resolve()):
+            s.remove("log_root")
+        s.sync()
+    return s
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--hardware", action="store_true", help="실제 UR·RFT에 연결")
@@ -50,7 +72,10 @@ def main(argv=None) -> int:
     g = cfg.get("gui", {})
     win = MainWindow(rig, pitch_mm=cfg["sensor"]["pitch_mm"], n=cfg["sensor"]["n"], protocol=Protocol(**p),
                      dry_run_offset=g.get("dry_run_offset", 0.005), jog_speed=g.get("jog_speed", 0.005),
-                     draw_spacing_mm=g.get("draw_spacing_mm", 1.0))
+                     draw_spacing_mm=g.get("draw_spacing_mm", 1.0), pad_mm=cfg["sensor"].get("pad_mm"),
+                     indenter=cfg.get("indenter"), bounds_mm=cfg["sensor"].get("bounds_mm"),
+                     bounds_gap_mm=cfg["sensor"].get("bounds_gap_mm"), fit=cfg.get("fit_path"),
+                     settings=app_settings())
     scr = app.primaryScreen().availableGeometry()
     if scr.width() >= 1900 and scr.height() >= 1000:
         win.resize(1900, 980)

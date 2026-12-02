@@ -122,7 +122,7 @@ class RobotPanel(QWidget):
                                                 ("rate", "Rise rate"), ("depth", "Depth"),
                                                 ("gap", "Data gap"), ("ovl", "Overload"),
                                                 ("idle", "Idle watch")]),
-                ("Motion", [("press", "Run press"), ("contact", "Contact"), ("descent", "Max descent"),
+                ("Motion", [("press", "Run press"), ("release", "Release height"), ("contact", "Contact"), ("descent", "Max descent"),
                             ("vpress", "Pressing speed"), ("vtravel", "Travel speed")]),
                 ("Robot controller", [("rmode", "Robot mode"), ("smode", "Safety mode"),
                                       ("speed", "Speed slider"), ("script", "Control script")])]:
@@ -225,7 +225,7 @@ class RobotPanel(QWidget):
         return self._q
 
     def refresh(self, rig, limits: dict, watch_idle: bool, search_mm: float, teach_points, T=None,
-                press_mm: Optional[float] = None):
+                press_mm: Optional[float] = None, release_mm: float = 1.0):
         """press_mm: 접촉 탐색을 끈 측정의 누르는 깊이 [mm]. None = 접촉 탐색 · 힘 단계."""
         q = self._joints(rig)
         if rig.pose is not None:
@@ -258,7 +258,7 @@ class RobotPanel(QWidget):
             c = np.array(list(frames.taxel_points(*teach_points).values()))
             self.it_top["taxels"].setData(c[:, 0], c[:, 1])
             self.it_side["taxels"].setData(c[:, 0], c[:, 2])
-        self._limits(rig, limits, watch_idle, search_mm, press_mm)
+        self._limits(rig, limits, watch_idle, search_mm, press_mm, release_mm)
 
     # ── 한계 표 ──────────────────────────────────────────────────
     def _set(self, key: str, now: str, lim: str, level: str = ""):
@@ -274,7 +274,8 @@ class RobotPanel(QWidget):
     def _level(frac: float, warn: float = 0.8) -> str:
         return "bad" if frac >= 1.0 else "warn" if frac >= warn else ""
 
-    def _limits(self, rig, lim: dict, watch_idle: bool, search_mm: float, press_mm: Optional[float] = None):
+    def _limits(self, rig, lim: dict, watch_idle: bool, search_mm: float, press_mm: Optional[float] = None,
+                release_mm: float = 1.0):
         ex = rig.extra or {}
         ft = ex.get("ft6")
         wf = float(lim["warn_frac"])
@@ -309,8 +310,10 @@ class RobotPanel(QWidget):
         self._set("descent", "", "no limit" if search_mm <= 0 else f"{search_mm:.1f} mm")
         if press_mm is None:
             self._set("press", "", "contact search → force steps")
+            self._set("release", "", "force release")
         else:
             self._set("press", "", f"to {press_mm:.2f} mm depth, no search", "warn")
+            self._set("release", "", f"{release_mm:.2f} mm above surface")
         st = ex.get("robot") or {}
         rm, sm, sp, prog = st.get("robot_mode"), st.get("safety_mode"), st.get("speed_scaling"), st.get("program")
         self._set("rmode", "", "–" if rm is None else ROBOT_MODE.get(int(rm), str(rm)),

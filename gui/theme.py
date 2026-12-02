@@ -168,6 +168,8 @@ def apply(app: QApplication):
     if app is None or app.property("capcharTheme"):
         return
     app.setProperty("capcharTheme", True)
+    # Ubuntu GNOME에서 GTK 파일 창이 이 앱 안에서는 그려지지 않아(화면만 어두워지고 멈춤) Qt 파일 창을 쓴다
+    app.setAttribute(Qt.AA_DontUseNativeDialogs)
     app.setStyle("Fusion")
     f = QFont(FONT)
     f.setPointSizeF(9.5)

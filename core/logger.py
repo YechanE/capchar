@@ -7,16 +7,19 @@
 
 <저장 폴더>/<날짜_시각>_<이름>/
   meta.json    설정, 센서 좌표계, 티칭 점 등
-  ft.csv       t, fx … tz, overload, taxel, phase        (RFT 샘플마다)
-  robot.csv    t, t_ctrl, t_sync, x … rz, vx, vy, vz, q0 … q5,   (제어기 샘플마다: UR5e 500 Hz)
+  ft.csv       t, fx … tz, overload, zeroing, taxel, phase   (저장 Rate 이하. zeroing 1 = 바이어스 전환 중, 원래 값)
+  robot.csv    t, t_ctrl, t_sync, x … rz, vx, vy, vz, q0 … q5,   (저장 Rate 이하, Full rate: UR5e 최대 500 Hz)
                t = PC가 읽은 시각, t_ctrl = 제어기 시각, t_sync = 그 자세였던 PC 시각 (core/sync.py ClockMap)
                su, sv, sh [mm], tilt_v, tilt_s, yaw [°]    (센서 좌표 · 기울기: 티칭 뒤부터, 앞은 빈칸)
+               indent_depth_mm = max(0, -sh)             (티칭한 표면 아래로 누른 깊이 [mm])
   points.csv   n, t, name, x … rz, q0 … q5, su, sv, sh, tilt_s   (GUI 'Save current')
   trace_NN.csv robot.csv와 같은 열, 'GUI 궤적 기록' 시작 ~ 중지 사이만
   sync.csv     ft.csv의 RFT 샘플마다 그 순간의 로봇 자세 (t_sync로 보간, 기록을 끌 때 만듦: core/sync.make_synced)
-  cap.csv      t, frame, c00 … c15                        (Cap 프레임마다)
+  cap.csv      t, frame, c00 … c15 [, scan_us, t_rx]     (Cap 프레임마다. c = 탁셀 1 … 16. 실제 센서는 칩 raw 정수,
+                                                          scan_us = 그 프레임의 I2C 통신 시간, t_rx = PC가 받은 시각)
   events.csv   t, event, taxel, cycle, target_N, note     (단계가 바뀔 때)
 모든 t는 같은 PC 시계 time.perf_counter()다.
+rate_hz는 스트림별 저장 최대 Hz다. 0이면 모든 샘플. trace는 저장된 robot 행을 따르고 이벤트는 전부 남긴다.
 
 기록이 꺼져 있는 동안의 행은 버린다. 이벤트 알림(event_listeners)과 안전 감시는 기록과 상관없이 계속된다.
 """
@@ -25,32 +28,49 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import pathlib
 import queue
 import threading
 import time
 from typing import Callable, Optional
 
-KEEP_META = ("frame_T", "teach_points", "teach_check", "teach_mode")   # 다음 기록 폴더에도 이어 적는 값 (센서 좌표계)
+KEEP_META = ("frame_T", "grid_map", "teach_points", "teach_check", "teach_mode",   # 다음 기록 폴더에도 이어 적는 값 (센서 좌표계,
+             "tactile_models")                                                    # Taxels 창에 불러온 모델)
 
 
 class RunLogger(threading.Thread):
     STREAMS = {
-        "ft":     ["t", "fx", "fy", "fz", "tx", "ty", "tz", "overload", "taxel", "phase"],
+        "ft":     ["t", "fx", "fy", "fz", "tx", "ty", "tz", "overload", "zeroing", "taxel", "phase"],
         "robot":  ["t", "t_ctrl", "t_sync", "x", "y", "z", "rx", "ry", "rz", "vx", "vy", "vz",
-                   *[f"q{i}" for i in range(6)], "su", "sv", "sh", "tilt_v", "tilt_s", "yaw"],
+                   *[f"q{i}" for i in range(6)], "su", "sv", "sh", "tilt_v", "tilt_s", "yaw", "indent_depth_mm"],
         "cap":    ["t", "frame", *[f"c{i:02d}" for i in range(16)]],
         "events": ["t", "event", "taxel", "cycle", "target_N", "note"],
     }
 
     def __init__(self, root, meta: Optional[dict] = None, name: Optional[str] = None,
                  flush_period: float = 0.1, sync_on_close: bool = True, robot_latency_s: float = 0.0,
-                 autostart: bool = True):
-        """autostart=True면 만들자마자 root 아래에 기록 폴더를 연다 (예전 동작). False면 start_recording()까지 안 씀."""
+                 autostart: bool = True, rate_hz: float = 0.0, cap_extra=()):
+        """autostart=True면 만들자마자 root 아래에 기록 폴더를 연다 (예전 동작). False면 start_recording()까지 안 씀.
+        cap_extra: cap.csv의 c15 뒤에 붙일 열 이름 (실제 센서: scan_us, t_rx). cap(…, extra)로 같은 순서의 값을 준다."""
         super().__init__(name="run-logger", daemon=True)
+        self.STREAMS = {k: list(v) for k, v in self.STREAMS.items()}
+        self.STREAMS["cap"] += list(cap_extra)
         self.root = pathlib.Path(root)
         self.name_ = name
         self.base_meta = dict(meta or {})
+        self.rate_hz = self._validate_rate(rate_hz)
+        self._sample_slots = {}
+        self.base_meta["logging"] = {"rate_hz": self.rate_hz,
+                                     "sampling": "first sample per time bin, per stream; 0 = full input rate",
+                                     "streams": ["ft", "robot", "cap", "trace"], "events": "all"}
+        self.base_meta["depth_columns"] = {
+            "unit": "mm", "height_axis": "taught sensor surface normal; sh is positive above the surface",
+            "indent_depth_mm": "max(0, -sh): depth below the taught sensor plane",
+            "contact_height_mm": "sensor height at the latest detected CONTACT for this measurement",
+            "contact_depth_mm": "max(0, contact_height_mm - sh): extra depth since detected contact",
+            "missing_reference": "blank; contact depth is blank when contact search is disabled",
+        }
         self.meta = dict(self.base_meta)
         self.flush_period = flush_period
         self.q: "queue.SimpleQueue" = queue.SimpleQueue()
@@ -63,6 +83,7 @@ class RunLogger(threading.Thread):
         self.state = {"taxel": "", "phase": "IDLE"}    # 실행 스레드가 통째로 바꾼다
         self.event_listeners = []
         self.T = None                                  # 센서 좌표계 (티칭 뒤 set_frame)
+        self.G = None                                  # 세 점을 꼭 지나는 센서 좌표 (frames.grid_map)
         self.sync_on_close = sync_on_close
         self.robot_latency_s = robot_latency_s
         self.clock = None                              # ClockMap (attach_robot)
@@ -95,11 +116,13 @@ class RunLogger(threading.Thread):
                 k += 1
                 d = root / f"{base}_{k}"
 
-    def start_recording(self, root=None, name: Optional[str] = None) -> pathlib.Path:
+    def start_recording(self, root=None, name: Optional[str] = None, rate_hz: Optional[float] = None) -> pathlib.Path:
         """새 기록 폴더를 열고 기록을 켠다. 이미 켜져 있으면 지금 폴더를 그대로 돌려준다."""
         with self._lock:
             if self.recording:
                 return self.dir
+            if rate_hz is not None:
+                self.set_rate_hz(rate_hz)
             if root is not None:
                 self.root = pathlib.Path(root)
             if name is not None:
@@ -113,6 +136,7 @@ class RunLogger(threading.Thread):
             self.dir = d
             self._write_meta()
             self.rows = {k: 0 for k in self.STREAMS}
+            self._sample_slots = {}
             self.trace_n = 0
             self.sync_stats = None
             if self.ident is None:                     # 로거 스레드 시작 전: 여기서 바로 연다
@@ -175,24 +199,56 @@ class RunLogger(threading.Thread):
 
     def status(self) -> dict:
         return {"recording": self.recording, "dir": str(self.dir) if self.dir else "", "root": str(self.root),
-                "name": self.name_ or "", "rows": dict(self.rows),
+                "name": self.name_ or "", "rows": dict(self.rows), "rate_hz": self.rate_hz,
                 "elapsed_s": time.perf_counter() - self.t_started if self.recording and self.t_started else 0.0,
                 "tracing": self.tracing}
+
+    @staticmethod
+    def _validate_rate(hz: float) -> float:
+        hz = float(hz)
+        if not math.isfinite(hz) or hz < 0:
+            raise ValueError("Logging rate must be finite and 0 Hz or more (0 = full rate)")
+        return hz
+
+    def set_rate_hz(self, hz: float) -> float:
+        """CSV에 저장할 스트림별 최대 Hz. 장치 수신·안전 검사·ClockMap은 원래 속도를 유지한다."""
+        hz = self._validate_rate(hz)
+        if hz != self.rate_hz:
+            self.rate_hz = hz
+            self._sample_slots = {}
+            info = {**self.base_meta["logging"], "rate_hz": hz}
+            self.base_meta["logging"] = info
+            self.update_meta(logging=info)
+            self.event("LOG_RATE", rate_hz=hz)
+        return hz
 
     # ── 쓰기 요청 (어느 스레드에서든, 바로 반환) ────────────────────
     def put(self, stream: str, row):
         if self.recording and not self._halt.is_set():
+            hz = self.rate_hz
+            if hz > 0 and stream in ("ft", "robot", "cap"):
+                # 시각 구간마다 첫 샘플: 수신 지연이 조금 흔들려도 주기가 누적해서 느려지지 않는다.
+                slot = math.floor(float(row[0]) * hz + 1e-6)
+                slots = self._sample_slots
+                if slots.get(stream) == slot:
+                    return False
+                slots[stream] = slot
             self.q.put((stream, row))
+            return True
+        return False
 
-    def ft(self, t, ft, overload=0):
+    def ft(self, t, ft, overload=0, zeroing=False):
+        """zeroing: 바이어스 전환 중 샘플 (1). 원래 값(툴 무게 · 장착 예압)이 섞이므로 분석에서는 뺀다."""
         if not self.recording:
             return
         st = self.state
-        self.put("ft", [f"{t:.6f}", *(f"{v:.4f}" for v in ft), overload, st["taxel"], st["phase"]])
+        self.put("ft", [f"{t:.6f}", *(f"{v:.4f}" for v in ft), overload, int(zeroing), st["taxel"], st["phase"]])
 
-    def cap(self, t, frame_id, values):
+    def cap(self, t, frame_id, values, extra=()):
+        """values: 탁셀 1 … 16. NaN(그 칩 없음)은 빈칸. 실제 센서의 raw 정수는 정수로, 가짜 Cap의 pF는 그대로 적힌다."""
         if self.recording:
-            self.put("cap", [f"{t:.6f}", frame_id, *(f"{v:.5f}" for v in values)])
+            self.put("cap", [f"{t:.6f}", frame_id, *("" if v != v else f"{v:.10g}" for v in values),
+                             *(f"{x:.6f}" if isinstance(x, float) else x for x in extra)])
 
     def event(self, name: str, taxel="", cycle="", target="", **note):
         row = [f"{time.perf_counter():.6f}", name, taxel, cycle, target,
@@ -208,16 +264,19 @@ class RunLogger(threading.Thread):
         self.state = {"taxel": taxel, "phase": name}  # 통째로 바꿔서 읽는 쪽이 반쯤 바뀐 값을 안 보게
         self.event(name, taxel, cycle, target)
 
-    def set_frame(self, T):
+    def set_frame(self, T, G=None):
         self.T = None if T is None else [list(map(float, r)) for r in T]
-        self.update_meta(frame_T=self.T)              # sync.csv의 센서 좌표 계산에 쓴다
+        self.G = None if G is None else [list(map(float, r)) for r in G]
+        self.update_meta(frame_T=self.T, grid_map=self.G)   # sync.csv의 센서 좌표 계산에 쓴다
 
     def _sensor_cols(self, pose):
         from core.frames import tool_angles
         import numpy as np
-        a = tool_angles(pose, None if self.T is None else np.asarray(self.T))
+        a = tool_angles(pose, None if self.T is None else np.asarray(self.T), None if self.G is None else np.asarray(self.G))
         f = lambda v: "" if v != v else f"{v:.4f}"   # NaN → 빈칸
-        return a, [f(a.su_mm), f(a.sv_mm), f(a.sh_mm), f(a.tilt_vertical_deg), f(a.tilt_surface_deg), f(a.yaw_deg)]
+        depth = max(0.0, -a.sh_mm) if np.isfinite(a.sh_mm) else float("nan")
+        return a, [f(a.su_mm), f(a.sv_mm), f(a.sh_mm), f(a.tilt_vertical_deg), f(a.tilt_surface_deg),
+                   f(a.yaw_deg), f(depth)]
 
     def save_point(self, name: str, pose, q=None) -> dict:
         """지금 위치를 기억하고, 기록 중이면 points.csv에도 한 줄 추가한다. pt["logged"]로 알려 준다."""
@@ -284,8 +343,8 @@ class RunLogger(threading.Thread):
     def attach_robot(self, robot, hz: float = 125.0, poll_hz: float = 2000.0):
         """로봇 상태를 robot.csv에 남기는 스레드를 띄운다.
 
-        robot.state()가 있으면 (URRobot) poll_hz로 확인해 제어기 샘플이 새로 들어올 때마다 한 줄씩 쓴다
-        (UR5e 500 Hz). 각 줄의 t_sync는 그 자세였던 PC 시각이라 ft.csv의 t와 바로 맞춰 볼 수 있다.
+        robot.state()가 있으면 (URRobot) poll_hz로 확인해 새 제어기 샘플을 받는다 (UR5e 500 Hz).
+        CSV 저장은 rate_hz로 제한한다. 각 줄의 t_sync는 그 자세였던 PC 시각이라 ft.csv의 t와 바로 맞춰 볼 수 있다.
         state()가 없으면 예전처럼 hz로 읽고 t_sync = 읽은 시각.
         시계 맞추기(ClockMap)는 기록이 꺼져 있어도 계속 돈다 (다시 켰을 때 바로 맞는 값이 나오게)."""
         from core.sync import ClockMap
@@ -318,8 +377,8 @@ class RunLogger(threading.Thread):
                         _, sc = self._sensor_cols(p)
                         row = [f"{t:.6f}", f"{ts:.6f}", f"{t_sync:.6f}", *(f"{x:.7f}" for x in p),
                                *(f"{x:.6f}" for x in v[:3]), *([f"{x:.6f}" for x in q] if q else [""] * 6), *sc]
-                        self.put("robot", row)
-                        if self.tracing:
+                        saved = self.put("robot", row)
+                        if saved and self.tracing:
                             self.put("_trace", row)
                 except Exception:
                     pass

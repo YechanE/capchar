@@ -46,6 +46,15 @@ class PathSpecTests(unittest.TestCase):
         for wp in wps:
             np.testing.assert_allclose(wp.p, self.pad.center(wp.id), atol=1e-9)
 
+    def test_5_5_mm_pitch_aligns_four_pixel_block_with_taxel_6(self):
+        pad = VirtualPad(pitch_m=0.0055)
+        pts = [pad.center(1), pad.center(4), pad.center(13)]
+        coordinate = PathSpec.from_points([[5.5, 5.5]])
+        taxel = PathSpec.from_order([6])
+        np.testing.assert_allclose(taxel.preview_uv(5.5), coordinate.preview_uv(5.5))
+        np.testing.assert_allclose(coordinate.waypoints(*pts, 5.5)[0].p, pad.center(6), atol=1e-12)
+        np.testing.assert_allclose(base_to_grid(pad.center(6), *pts, 5.5), [5.5, 5.5], atol=1e-12)
+
     def test_click_and_text(self):
         self.assert_preview_matches(PathSpec.from_order([6, 7, 11, 10, 6], source="click"))
         spec = PathSpec.from_order(parse_order("1-4, 8-5, 9"), source="text")

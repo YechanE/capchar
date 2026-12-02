@@ -4,7 +4,7 @@ ur:
   ip: 192.168.10.2
   freq: 500            # UR5e 500, CB3 125
   watchdog_hz: 20
-  tcp: [-0.05, 0, 0.06, 0, 0, 0]  # 플랜지 → 압자 끝. 펜던트 TCP "hexsenbig"과 같게 (X −50 mm, Z 60 mm)
+  tcp: [0, 0, 0, 0, 0, 0]  # 플랜지 → 압자 끝. 펜던트 TCP "hexsenbig"과 같게 (X −50 mm, Z 60 mm)
   payload_kg: 0.35
   cog: [0, 0, 0.045]
 
@@ -15,14 +15,38 @@ rft:
   press_sign: -1       # 압자를 손으로 눌렀을 때 Fz가 음수면 -1, 양수면 +1
   rate_hz: 200
 
+# 촉각 센서 GW_Tactile (XIAO ESP32-C3 호스트 펌웨어 v0.4, drivers/gw_tactile.py). 칩 설정(gain, FS Search, Cal, Flash Save)은
+# GW_Tactile Monitor에서 하고 닫은 뒤 이 프로그램을 켠다 (같은 포트를 동시에 못 씀). 연결이 안 돼도 로봇 · 로드셀은 켜진다.
 cap:
-  port: COM7           # 실제 Cap 수신 클래스는 아직 없음 (MCU 출력 형식 확인 후 추가)
-  port_linux: /dev/ttyACM0   # Ubuntu (MCU에 따라 ttyUSB1일 수 있음)
+  enabled: true        # false: 센서 없이 켠다
+  port: auto           # Windows (예: COM7). auto = Espressif USB 장치(VID 0x303A)를 찾는다
+  port_linux: auto     # Ubuntu (보통 /dev/ttyACM0)
   baud: 115200
+  bus: auto            # 1 = Tactile 1, 2 = Tactile 2, auto = 칩이 많은 보드. Taxels 창에서 바꾸면 그 값을 기억
+  rotate_cw_90: 0      # 모니터 히트맵 → 탁셀 번호 방향 (시계 방향 90° 단위). Taxels 창 Orientation에서 바꾸면 그 값을 기억
+  mirror: false
 
 sensor:
-  pitch_mm: 6.0
+  pitch_mm: 5.5       # 탁셀 중심 간격 = 한 변 4 mm + 빈 간격 1.5 mm = 픽셀 2칸
   n: 4
+  pad_mm: 4.0         # 탁셀 한 변 (경로 편집기 그림 · 인덴터가 덮는 탁셀)
+  bounds_mm: [-2.0, 18.5]   # 센서 경계 A = 탁셀 끝 (감지 영역 외곽, 탁셀 1 중심 기준 u, v 같음). 인덴터 전체가 이 안에 있어야 함
+  bounds_gap_mm: [-2.75, 19.25]   # 센서 경계 B = 탁셀 + 바깥 빈 간격 절반 0.75 mm (점선 칸 외곽). Path 탭에서 A/B 선택
+
+# Path 탭 'Fit path': 인덴터가 sensor.bounds_mm을 벗어나지 않으면서 센서를 거의 꽉 채우는 지그재그 경로.
+# 축마다 step_mm 간격, 끝까지 닿도록 마지막 칸만 짧게. 남는 길이가 edge_min_mm 이하면 짧은 칸 없이 가운데 맞춤.
+fit_path:
+  step_mm: 2.75
+  edge_min_mm: 0.5
+
+# 인덴터 형상 (GUI Indenter 탭에서 바꾸면 그 값을 기억한다). pins: [열, 행] 칸, ref: 선택한 중점 = 로봇 TCP.
+# 픽셀은 2.75 mm 고정. 시작 블록은 2×2 (5.5×5.5 mm). ref 기본값은 네 픽셀이 만나는 중점.
+# Center block에서 픽셀 중심이나 격자점을 선택하면 그 좌표를 기준점으로 유지한다.
+# 방향은 센서 그리드와 같음 (열 → 탁셀 1→4, 행 → 탁셀 1→13). pixel_mm: 칸 하나 = 핀 간격.
+indenter:
+  pixel_mm: 2.75
+  pins: [[0, 0], [1, 0], [0, 1], [1, 1]]
+  ref: [0.5, 0.5]
 
 safety:
   f_stop: 6.0
@@ -56,6 +80,8 @@ protocol:
   repeats: 1
   contact_search: true  # false: 접촉을 찾지 않고 티칭한 표면에서 press_depth 아래까지 곧장 눌러 유지 (힘 단계 안 씀). GUI Teach 탭에서 켬/끔
   press_depth: 0.0003   # [m] contact_search false일 때. safety.d_max보다 깊으면 시작 거부
+  release_height: 0.001 # [m] contact_search false일 때 누른 뒤 올라와 기다릴 높이 (티칭한 표면 위). GUI Release height
+  # press_speed: 0.001  # [m/s] 탁셀을 누르는 속도 (접촉 탐색 하강 · 끈 때 누름과 제하). 없으면 motion.v_probe. GUI Press speed (최대 5 mm/s)
 
 gui:
   dry_run_offset: 0.005
@@ -76,3 +102,4 @@ logging:
   root: runs
   name: session
   autostart: false
+  rate_hz: 100.0       # CSV 저장 최대 Hz (ft·robot·cap·trace 각각). 0 = 원래 속도. 안전 감시·제어·이벤트는 그대로

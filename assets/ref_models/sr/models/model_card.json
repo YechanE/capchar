@@ -1,0 +1,49 @@
+{
+ "name": "tactile_sr 4x4 -> 8x8",
+ "version": "1.0.0",
+ "date": "2026-11-13",
+ "files": {
+  "espcn_final.pt": "기본 모델, ESPCN-EDSR, 595,076 파라미터",
+  "taxelformer_final.pt": "대안 모델, TaxelFormer, 775,220 파라미터",
+  "validated_loso/": "보고서 30·31 검증용 (각각 한 모양을 학습에서 뺌, 글리치 제거 없는 입력). 적용에는 쓰지 않음"
+ },
+ "input": {
+  "shape": "(N, 16)",
+  "order": "k = 4*r + c, 로거 열 T<n>_r<r>c<c>_raw 와 같은 r, c. 탁셀 번호 = k + 1",
+  "unit": "ΔC [counts] = 원시 값 − 기준선. 모델 내부에서 /1e4",
+  "preprocessing": "채널별 3-프레임 이동 중앙값(한 프레임 글리치 제거) 후 기준선 빼기. tactile_sr.preprocess 가 수행"
+ },
+ "output": {
+  "depth": "(N, 8, 8) [mm], 칸(2.75 mm) 안 압자 간섭 깊이의 평균",
+  "contact": "(N, 8, 8) [0-1], 칸 넓이의 절반 넘게 닿았을 확률. 0.5 초과 = 접촉 칸",
+  "grid": "칸 (i, j) = 탁셀 (i//2, j//2) 의 2x2 분할. 중심 u = -1.375 + 2.75 j, v = -1.375 + 2.75 i [mm], 탁셀 1 중심 원점",
+  "unused": "세 번째 출력(압자 기울기)은 한 프레임으로 식별되지 않아 쓰지 않음"
+ },
+ "training": {
+  "pretrain": "보정 물리 전방 모델(fwd_fit.json 'free')로 만든 합성 40만 표본(무작위 모양·기울기 0-6°·이득 흔들기·잡음 900 counts), 10000 걸음",
+  "finetune": "2026-11-09 UR5 압입 5개 세션(단일 2x2 · 십자 20핀 · 계단 12핀)의 하강·유지 31,501 프레임, 3000 걸음, lr 5e-4",
+  "ground_truth": "로봇 위치 + 압자 모양 + 압자면 기울기 4.13° + 센서 표면 높이로 계산한 칸별 간섭 깊이·접촉 비율 (센서 신호 미사용)",
+  "despike_input": true,
+  "seed": 0,
+  "train_fit": {"espcn": {"iou": 0.894, "mae_um": 1.47, "release_iou": 0.739}, "taxelformer": {"iou": 0.897, "mae_um": 1.49, "release_iou": 0.742}},
+  "train_fit_note": "학습에 쓴 프레임에서의 값이라 성능 지표가 아님. 해제 구간은 학습에 쓰지 않았음"
+ },
+ "validation_same_recipe": {
+  "note": "최종 모델은 세 모양을 모두 써서 따로 시험할 데이터가 없음. 아래는 같은 학습 방법을 모양 하나씩 빼고(LOSO) 또는 위치 묶음 5겹으로 검증한 값 (보고서 30)",
+  "unseen_shape_despike_seed0": {"espcn": {"iou": 0.749, "mae_um": 6.8}, "taxelformer": {"iou": 0.774, "mae_um": 6.9}, "bicubic": {"iou": 0.439, "mae_um": 24.2}},
+  "unseen_shape_despike_seed0_package_baseline": {"espcn": {"iou": 0.745, "mae_um": 6.8}, "taxelformer": {"iou": 0.770, "mae_um": 6.9}},
+  "unseen_shape_no_despike_2seeds": {"espcn": {"iou": 0.728}, "taxelformer": {"iou": 0.722}, "bicubic": {"iou": 0.435}},
+  "known_shape_new_position_cv5_no_despike": {"espcn": {"iou": 0.808, "mae_um": 3.3}, "taxelformer": {"iou": 0.824, "mae_um": 2.7}, "bicubic": {"iou": 0.431, "mae_um": 23.0}},
+  "metric": "접촉 IoU = 정답·예측 모두 접촉인 칸 ÷ 하나라도 접촉인 칸, 프레임별 평균 (하강·유지, 최대 깊이 > 20 µm). MAE = 64칸 평균 |깊이 오차|"
+ },
+ "limits": [
+  "이 센서 한 개에 맞춘 모델 (채널 이득·물리 모델이 이 센서 기준). 다른 개체는 재보정·재학습 필요",
+  "0.1 mm 미만 얕은 접촉은 자주 틀림",
+  "해제(떼는 중)에는 점탄성 지연으로 깊이를 얕게 봄. 뗀 뒤 몇 초간 0.1 mm 미만 헛 접촉이 드문드문 나옴",
+  "닿지 않은 프레임의 헛 접촉(ESPCN, 패키지 전처리): 이동·대기 1.4%, 누르기 직전 1.8%, 뗀 직후 5.4% → 최대 깊이 ≥ 0.1 mm 문턱(reliable_contact)으로 0.06% / 0.06% / 0.4%. 유지 중 실제 접촉은 100% 유지",
+  "학습 범위: 딱딱한 평평한 핀 압자(2.75 mm 격자, 압자면 약 4.1° 기울기), 깊이 ≤ 0.8 mm, 힘 ≤ 10 N, 0.25–1 mm/s. 둥근·부드러운 물체, 전단·미끄러짐 미학습",
+  "압자 3종에 없는 복잡한 모양(합성 시험) IoU 약 0.6, 번지게 그리는 경향",
+  "센서 +v 가장자리 줄이 상대적으로 약함"
+ ],
+ "reports": ["02_완성보고서/30_촉각초해상AI_전처리_기울기보정_검증_20261112.html", "02_완성보고서/31_촉각초해상AI_임의프레임_결과값_20261113.html"]
+}

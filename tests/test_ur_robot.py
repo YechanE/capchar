@@ -52,6 +52,20 @@ class URRobotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.move_l(HOME, v=0.5)                      # 0.5 m/s > 상한 0.25 m/s
 
+    def test_move_j_sends_async_and_checks_limits(self):
+        r = self.make()
+        sent = []
+        r.rc.isJointsWithinSafetyLimits = lambda q: q[5] < 3.0
+        r.rc.moveJ = lambda q, v, a, asynchronous: sent.append((q, v, a, asynchronous)) or True
+        q = [0.0, -1.3, 1.9, -2.17, -1.57, 0.5]
+        r.move_j(q, v=0.1)
+        self.assertEqual(sent, [(q, 0.1, 0.5, True)])
+        with self.assertRaises(ValueError):
+            r.move_j(q, v=1.0)                         # 1 rad/s > 상한 0.5 rad/s
+        with self.assertRaises(ValueError):
+            r.move_j([*q[:5], 3.5])                    # 안전 한계 밖
+        self.assertEqual(len(sent), 1)
+
     def test_speed_then_stop(self):
         r = self.make()
         z0 = r.tcp_pose()[2]

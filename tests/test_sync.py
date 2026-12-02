@@ -5,6 +5,8 @@
 """
 
 import math
+import json
+import pathlib
 import tempfile
 import time
 import unittest
@@ -91,7 +93,9 @@ class SyncedLogTests(unittest.TestCase):
         # 누르는 중(1–4 N): 힘이 말하는 깊이와 sync.csv의 높이 비교 → 시각 오차
         m = (s["phase"] == "PRESS_TEST") & (-s["fz"] > 1.0) & (-s["fz"] < 4.0)
         depth_from_force = -s.loc[m, "fz"] / K                         # mm (누르면 fz 음수)
-        depth_from_pose = -s.loc[m, "sh"]                              # mm (표면 아래가 +)
+        depth_from_pose = s.loc[m, "indent_depth_mm"]                  # mm (표면 아래가 +)
+        np.testing.assert_allclose(depth_from_pose, -s.loc[m, "sh"], atol=1e-6)
+        np.testing.assert_allclose(rb["indent_depth_mm"], np.maximum(0, -rb["sh"]), atol=1e-4, equal_nan=True)
         dt_ms = ((depth_from_pose - depth_from_force) / V_MM_S * 1e3).to_numpy()
         self.assertGreater(len(dt_ms), 200)
         print(f"\n  sync timing error: median {np.median(dt_ms):+.3f} ms, "
@@ -112,6 +116,96 @@ class SyncedLogTests(unittest.TestCase):
         s0 = pd.read_csv(rig.logger.dir / "sync.csv")
         self.assertAlmostEqual(float((s0["t"] - s4["t"]).median()), 0.004, places=6)
         self.assertTrue(math.isnan(s0["x"].iloc[0]) or s0["x"].notna().all())
+
+
+class DepthSyncTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.run = pathlib.Path(self.tmp.name)
+        pad = VirtualPad(tilt_x_deg=25, tilt_y_deg=-15)
+        self.T = frames.sensor_frame(pad.center(1), pad.center(4), pad.center(13))
+        self.times = [-0.2, 0.5, 1.25, 1.5, 1.75, 2.5, 3.25, 4.0, 4.5, 5.0, 5.2]
+        robot = []
+        for timestamp, height in enumerate((1.0, 0, -0.2, -0.5, 0.4, -0.1)):
+            position = pad.center(6) + height * 1e-3 * self.T[:3, 2]
+            robot.append(dict(t=timestamp + 0.2, t_sync=timestamp, x=position[0], y=position[1], z=position[2],
+                              rx=0, ry=0, rz=0, vx=0, vy=0, vz=0))
+        # 구버전 robot.csv (depth 열 없음)도 위치로부터 SYNC 깊이를 재생성할 수 있어야 한다.
+        pd.DataFrame(robot).to_csv(self.run / "robot.csv", index=False)
+        pd.DataFrame([dict(t=t, fx=0, fy=0, fz=-1, tx=0, ty=0, tz=0, overload=0,
+                           taxel="W1", phase="HOLD") for t in self.times]).to_csv(self.run / "ft.csv", index=False)
+        self.write_meta(self.T.tolist())
+        pd.DataFrame([
+            dict(t=0, event="RUN_START", note=""),
+            dict(t=0.2, event="MOVE", note=""),
+            dict(t=1.5, event="CONTACT", note=json.dumps({"h_um": -100})),
+            dict(t=3.0, event="MOVE", note=""),
+            dict(t=4.0, event="CONTACT", note=json.dumps({"h_um": 400})),
+            dict(t=5.0, event="IDLE", note=""),
+        ]).to_csv(self.run / "events.csv", index=False)
+
+    def write_meta(self, frame):
+        (self.run / "meta.json").write_text(json.dumps({"frame_T": frame}), encoding="utf-8")
+
+    def test_depth_is_synchronized_on_tilted_sensor_and_contact_resets_per_point(self):
+        stats = make_synced(self.run)
+        sync = pd.read_csv(self.run / "sync.csv").set_index("t")
+        np.testing.assert_allclose(sync.loc[[1.25, 1.5, 1.75, 2.5], "indent_depth_mm"],
+                                   [0.05, 0.1, 0.15, 0.35], atol=1e-6)
+        self.assertTrue(math.isnan(sync.loc[1.25, "contact_depth_mm"]))
+        np.testing.assert_allclose(sync.loc[[1.5, 1.75, 2.5], "contact_depth_mm"], [0, 0.05, 0.25], atol=1e-6)
+        self.assertTrue(math.isnan(sync.loc[3.25, "contact_depth_mm"]))
+        self.assertEqual(sync.loc[4.5, "indent_depth_mm"], 0)
+        self.assertAlmostEqual(sync.loc[4.5, "contact_depth_mm"], 0.25, places=6)
+        self.assertTrue(math.isnan(sync.loc[5.0, "contact_depth_mm"]))
+        for t in (-0.2, 5.2):
+            self.assertTrue(math.isnan(sync.loc[t, "indent_depth_mm"]))
+            self.assertTrue(math.isnan(sync.loc[t, "contact_depth_mm"]))
+        self.assertEqual(len(sync), len(self.times))
+        self.assertEqual(stats["rows_with_contact_depth"], 5)
+
+    def test_grid_map_in_meta_gives_sensor_coordinates_through_the_three_points(self):
+        # 세 점이 설계와 달라도(여기서는 P13을 2 mm 옆 · 1 mm 멀리) su · sv는 그 점들을 지나는 보간
+        pad = VirtualPad(tilt_x_deg=25, tilt_y_deg=-15)
+        p1, p4 = pad.center(1), pad.center(4)
+        p13 = pad.center(13) + 0.002 * self.T[:3, 0] + 0.001 * self.T[:3, 1]
+        G = frames.grid_map(p1, p4, p13, 5.5)
+        (self.run / "meta.json").write_text(json.dumps({"frame_T": frames.sensor_frame(p1, p4, p13).tolist(),
+                                                        "grid_map": G.tolist()}), encoding="utf-8")
+        robot = pd.read_csv(self.run / "robot.csv")
+        robot[["x", "y", "z"]] = np.tile(p13, (len(robot), 1))
+        robot.to_csv(self.run / "robot.csv", index=False)
+        make_synced(self.run)
+        sync = pd.read_csv(self.run / "sync.csv").set_index("t")
+        np.testing.assert_allclose(sync.loc[[1.25, 2.5], ["su", "sv", "sh"]].to_numpy(), [[0, 16.5, 0]] * 2, atol=1e-5)
+
+    def test_no_contact_search_leaves_contact_depth_blank(self):
+        pd.DataFrame([dict(t=0, event="RUN_START", note="")]).to_csv(self.run / "events.csv", index=False)
+        make_synced(self.run)
+        sync = pd.read_csv(self.run / "sync.csv")
+        self.assertTrue(sync["contact_depth_mm"].isna().all())
+        self.assertTrue(sync["indent_depth_mm"].notna().any())
+
+    def test_empty_contact_events_do_not_prevent_surface_depth_logging(self):
+        (self.run / "events.csv").write_text("", encoding="utf-8")
+        make_synced(self.run)
+        sync = pd.read_csv(self.run / "sync.csv")
+        self.assertTrue(sync["contact_depth_mm"].isna().all())
+        self.assertTrue(sync["indent_depth_mm"].notna().any())
+
+    def test_missing_frame_and_insufficient_robot_data_leave_depth_blank(self):
+        self.write_meta(None)
+        make_synced(self.run)
+        sync = pd.read_csv(self.run / "sync.csv")
+        self.assertTrue(sync[["indent_depth_mm", "contact_height_mm", "contact_depth_mm"]].isna().all().all())
+        self.write_meta(self.T.tolist())
+        robot = pd.read_csv(self.run / "robot.csv").iloc[:1]
+        robot.to_csv(self.run / "robot.csv", index=False)
+        stats = make_synced(self.run)
+        sync = pd.read_csv(self.run / "sync.csv")
+        self.assertTrue(sync["indent_depth_mm"].isna().all())
+        self.assertEqual(stats["rows_with_depth"], 0)
 
 
 if __name__ == "__main__":

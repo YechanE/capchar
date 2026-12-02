@@ -1,0 +1,23 @@
+{
+ "espcn": {
+  "minutes": 2.5,
+  "train_fit_iou": 0.894468671975671,
+  "train_fit_mae_mm": 0.001472037867642939,
+  "release_iou": 0.738747238788605
+ },
+ "taxelformer": {
+  "minutes": 6.0,
+  "train_fit_iou": 0.8968211507256012,
+  "train_fit_mae_mm": 0.0014870201703161001,
+  "release_iou": 0.742047671533148
+ },
+ "steps": {
+  "syn": 10000,
+  "ft": 3000
+ },
+ "n_syn": 400000,
+ "n_real_train": 31501,
+ "fwd": "free",
+ "despike": true,
+ "seed": 0
+}

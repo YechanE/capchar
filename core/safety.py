@@ -130,6 +130,11 @@ class SafetyMonitor:
         self.reset_history()
         self.estop.clear()
 
+    @property
+    def is_zeroing(self) -> bool:
+        """바이어스 전환 중 (센서가 원래 값을 낼 수 있음). 그래프 · 기록에서 이 구간을 구분하는 데 쓴다."""
+        return self._zeroing
+
     @contextlib.contextmanager
     def zeroing(self):
         """바이어스를 껐다 켜는 동안 힘 · 횡력 · 토크 · 상승률 판단을 쉰다 (과부하 · 끊김 · STOP은 그대로).

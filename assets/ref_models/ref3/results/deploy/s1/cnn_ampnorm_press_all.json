@@ -1,0 +1,23 @@
+{
+ "args": {
+  "data": "C:\\Users\\Juyeon\\Documents\\Gwanakanalog\\TIPA_Slip\\data",
+  "out": "results/deploy/s1",
+  "model": "cnn",
+  "split": "all",
+  "win": 60,
+  "stride": 4,
+  "epochs": 60,
+  "patience": 12,
+  "bs": 128,
+  "lr": 0.001,
+  "seed": 1,
+  "press_aug": true,
+  "amp_norm": true
+ },
+ "results": [
+  {
+   "tag": "all",
+   "best_val_f1": 0.943217952313021
+  }
+ ]
+}

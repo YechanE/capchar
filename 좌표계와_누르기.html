@@ -1,0 +1,692 @@
+<title>CapChar 좌표계와 누르기</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: 사용 설명서와 같은 틀. 넓은 화면은 왼쪽 고정 목차 + 본문(약 46em), 좁은 화면은 한 단. ①–⑥은 실제 작업 순서. */
+:root {
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --ink: #18212b;
+  --muted: #586472;
+  --line: #d9dfe6;
+  --accent: #1c58b5;
+  --accent-soft: #e5edf9;
+  --warn: #a8501b;
+  --warn-soft: #fbefe6;
+  --ok: #2b7a4b;
+  --ok-soft: #e6f3eb;
+  --code-bg: #eef1f5;
+  --pad: #c9d2dc;
+  --font-body: "IBM Plex Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", Consolas, "D2Coding", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11161c; --surface: #181f27; --ink: #e3e8ee; --muted: #9aa6b3; --line: #2b3542;
+    --accent: #7aa7f0; --accent-soft: #1d2a3d; --warn: #e79a62; --warn-soft: #33241a;
+    --ok: #74c597; --ok-soft: #1b2e23; --code-bg: #1f2731; --pad: #3a4553;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11161c; --surface: #181f27; --ink: #e3e8ee; --muted: #9aa6b3; --line: #2b3542;
+  --accent: #7aa7f0; --accent-soft: #1d2a3d; --warn: #e79a62; --warn-soft: #33241a;
+  --ok: #74c597; --ok-soft: #1b2e23; --code-bg: #1f2731; --pad: #3a4553;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.75;
+  word-break: keep-all; overflow-wrap: anywhere;
+}
+.wrap {
+  max-width: 1180px; margin: 0 auto;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+  display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 48px; align-items: start;
+}
+nav.toc { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 24px); font-size: 14px; line-height: 1.5; }
+nav.toc .label { font-size: 12px; letter-spacing: .08em; color: var(--muted); font-weight: 600; margin-bottom: 10px; }
+nav.toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+nav.toc a { display: block; padding: 5px 10px; border-radius: 6px; color: var(--ink); text-decoration: none; }
+nav.toc a:hover { background: var(--accent-soft); color: var(--accent); }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+main { min-width: 0; max-width: 46em; }
+header.top { display: grid; gap: 10px; padding-bottom: 28px; border-bottom: 1px solid var(--line); }
+header.top .eyebrow { font-size: 13px; letter-spacing: .08em; color: var(--accent); font-weight: 600; }
+h1 { font-size: clamp(28px, 4vw, 38px); line-height: 1.25; margin: 0; text-wrap: balance; font-weight: 700; }
+header.top p { margin: 0; color: var(--muted); }
+section { padding-top: 44px; scroll-margin-top: 16px; }
+h2 { font-size: 24px; line-height: 1.35; margin: 0 0 14px; text-wrap: balance; display: flex; gap: 12px; align-items: baseline; }
+h2 .no {
+  flex: none; font-family: var(--font-mono); font-size: 14px; font-weight: 600; color: var(--accent);
+  border: 1.5px solid var(--accent); border-radius: 999px; width: 28px; height: 28px;
+  display: inline-grid; place-items: center; transform: translateY(-3px);
+}
+h3 { font-size: 18px; margin: 28px 0 8px; text-wrap: balance; }
+p { margin: 0 0 12px; }
+ul, ol { margin: 0 0 12px; padding-left: 1.3em; }
+li { margin: 4px 0; }
+code, .mono { font-family: var(--font-mono); font-size: .9em; }
+code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+strong { font-weight: 600; }
+.muted { color: var(--muted); }
+pre.formula {
+  font-family: var(--font-mono); font-size: 14px; line-height: 1.7; background: var(--code-bg);
+  border-radius: 8px; padding: 14px 16px; margin: 0 0 14px; overflow-x: auto; white-space: pre;
+}
+pre.formula .c { color: var(--muted); }
+.callout { border-radius: 8px; padding: 12px 16px; margin: 0 0 14px; }
+.callout p:last-child, .callout ul:last-child { margin-bottom: 0; }
+.callout.note { background: var(--accent-soft); }
+.callout.warn { background: var(--warn-soft); }
+.callout .h { font-weight: 600; display: block; margin-bottom: 2px; }
+.tbl { overflow-x: auto; margin: 0 0 16px; }
+table { border-collapse: collapse; width: 100%; font-size: 14.5px; line-height: 1.55; }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; color: var(--muted); font-size: 13px; border-bottom: 1.5px solid var(--line); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td .mono, td.mono { white-space: nowrap; }
+table.lab td:first-child { white-space: nowrap; }
+figure { margin: 6px 0 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 14px 10px; }
+figure .svgbox { overflow-x: auto; }
+figure svg { display: block; width: 100%; height: auto; }
+figure svg.wide { min-width: 640px; }
+figcaption { font-size: 13.5px; color: var(--muted); line-height: 1.6; margin-top: 8px; }
+/* SVG 그림: 색은 모두 토큰에서 */
+svg text { fill: var(--ink); font-size: 12px; font-family: var(--font-body); }
+svg text.m { fill: var(--muted); }
+svg text.a { fill: var(--accent); font-weight: 600; }
+svg text.w { fill: var(--warn); font-weight: 600; }
+svg text.b { font-weight: 600; font-size: 13px; }
+svg text.ph { font-family: var(--font-mono); font-size: 11px; fill: var(--muted); }
+svg text.sm { font-size: 10.5px; }
+svg .ln { stroke: var(--ink); fill: none; stroke-width: 1.5; }
+svg .ln-m { stroke: var(--muted); fill: none; stroke-width: 1; }
+svg .ln-a { stroke: var(--accent); fill: none; stroke-width: 2.5; }
+svg .ln-w { stroke: var(--warn); fill: none; stroke-width: 2; }
+svg .dash { stroke-dasharray: 5 4; }
+svg .dot { stroke-dasharray: 2 4; }
+svg .f-a { fill: var(--accent); }
+svg .f-w { fill: var(--warn); }
+svg .f-m { fill: var(--muted); }
+svg .f-ink { fill: var(--ink); }
+svg .pad { fill: none; stroke: var(--pad); stroke-width: 1.5; }
+svg .sensor { fill: var(--code-bg); stroke: var(--muted); stroke-width: 1; }
+svg .rod { fill: var(--surface); stroke: var(--ink); stroke-width: 1.5; }
+svg .ring-w { fill: var(--surface); stroke: var(--warn); stroke-width: 2; stroke-dasharray: 3 3; }
+/* 흐름 카드 */
+.flow { list-style: none; padding: 0; margin: 4px 0 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.flow li { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 4px; align-content: start; }
+.flow .n { font-family: var(--font-mono); font-size: 12px; color: var(--accent); font-weight: 600; }
+.flow .t { font-weight: 600; }
+.flow .d { font-size: 14px; line-height: 1.55; }
+.flow .o { font-size: 13px; color: var(--muted); line-height: 1.5; border-top: 1px dashed var(--line); padding-top: 6px; margin-top: 4px; }
+/* 힘 지도 */
+.heat { border-collapse: separate; border-spacing: 2px; width: auto; font-size: 13px; }
+.heat th, .heat td { border: 0; padding: 6px 8px; text-align: center; font-variant-numeric: tabular-nums; }
+.heat th { font-size: 12px; color: var(--muted); font-weight: 500; }
+.heat td.c { border-radius: 4px; min-width: 64px; line-height: 1.3; }
+.heat td.c b { display: block; font-size: 14px; font-weight: 600; }
+.heat td.c span { font-size: 11px; opacity: .85; }
+.heat td.avg { color: var(--muted); font-size: 12.5px; }
+.lgd { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-size: 12px; color: var(--muted); margin: 6px 0 4px; }
+.lgd i { display: inline-block; width: 34px; height: 12px; border-radius: 2px; }
+.lgd span { margin: 0 6px; }
+dl.kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0 0 14px; font-size: 15px; }
+dl.kv dt { color: var(--muted); }
+dl.kv dd { margin: 0; }
+@media (max-width: 860px) {
+  .wrap { grid-template-columns: minmax(0, 1fr); gap: 24px; padding-block: 24px 64px; }
+  nav.toc { position: static; }
+  nav.toc ol { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+
+<div class="wrap">
+<nav class="toc" aria-label="목차">
+  <div class="label">목차</div>
+  <ol>
+    <li><a href="#flow">한눈에 보기</a></li>
+    <li><a href="#terms">기호와 단위</a></li>
+    <li><a href="#record">① 세 점 기록</a></li>
+    <li><a href="#surface">② 표면 높이</a></li>
+    <li><a href="#frame">③ 좌표계 T와 G</a></li>
+    <li><a href="#calib">④ 보정</a></li>
+    <li><a href="#checks">검사와 경고</a></li>
+    <li><a href="#path">⑤ 경로와 웨이포인트</a></li>
+    <li><a href="#press">⑥ 한 점 누르기</a></li>
+    <li><a href="#manual">⑦ 수동 누르기</a></li>
+    <li><a href="#safety">안전 감시</a></li>
+    <li><a href="#logs">기록에 남는 것</a></li>
+    <li><a href="#today">11-09 측정으로 본 결과</a></li>
+    <li><a href="#todo">확인할 점</a></li>
+  </ol>
+</nav>
+
+<main>
+<header class="top">
+  <div class="eyebrow">CAPCHAR · 04_capchar (copy)</div>
+  <h1>센서 좌표계를 만들고, 보정하고, 압자로 누르기까지</h1>
+  <p>지금 사본 코드가 하는 일을 순서대로 적었습니다. 예시 숫자는 11-09 18:47에 저장된 <code>teach_points/teach_points.json</code>과 19:04 측정 기록(<code>runs/2026-11-09_190442_session</code>)에서 뽑았습니다. 11-10에 압자 면을 센서 면과 평행하게 맞추는 기본값(④), 수동 누르기(⑦: 센서 법선 또는 좌표계 없이 베이스 −Z)를 더했습니다. 법선은 언제나 세 점 평면에서 정합니다(③). 위치를 정하는 움직임(프로빙 · 수동 누르기 · gap)은 모두 베이스 기준이라, 압자를 기울여도 누르는 자리가 바뀌지 않습니다.</p>
+</header>
+
+<section id="flow">
+  <h2>한눈에 보기</h2>
+  <p>요약하면, 손으로 기록한 P1 · P4 · P13을 꼭 지나는 좌표를 만들고, 그 사이를 나눠서 갑니다. 누르는 방향은 세 점 평면의 법선이고, 압자 면도 그 평면과 평행하게 세웁니다(돌아간 각 yaw는 기록 그대로).</p>
+  <ol class="flow">
+    <li><span class="n">1</span><span class="t">세 점 기록</span><span class="d">탁셀 1 · 4 · 13 위에 압자 끝을 놓고 Record P1 · P2 · P3.</span><span class="o">→ 로봇 자세 6값 × 3 (위치 + 회전)</span></li>
+    <li><span class="n">2</span><span class="t">표면 높이</span><span class="d">닿을 때까지 내려가 재거나(Probe), 기록한 끝 높이에서 gap을 뺍니다(Recorded).</span><span class="o">→ 표면 점 P1 · P4 · P13 (베이스 좌표)</span></li>
+    <li><span class="n">3</span><span class="t">좌표계</span><span class="d">직교 좌표계 T(법선 · 높이)와 세 점을 그대로 지나는 G(위치)를 만듭니다.</span><span class="o">→ meta.json의 frame_T · grid_map</span></li>
+    <li><span class="n">4</span><span class="t">경로</span><span class="d">인덴터 기준점(TCP)이 갈 점을 센서 좌표 (u, v) mm로 정합니다.</span><span class="o">→ 경로 점 목록 (u, v)</span></li>
+    <li><span class="n">5</span><span class="t">웨이포인트</span><span class="d">(u, v)를 G로 베이스 위치로 바꾸고, 툴 자세는 P1 기록 자세에서 기울기만 고쳐 툴 Z를 −ẑ로 세운 자세 하나를 모든 점에 씁니다.</span><span class="o">→ 점마다 베이스 자세 6값</span></li>
+    <li><span class="n">6</span><span class="t">누르기</span><span class="d">MOVE → BIAS → DESCEND → PRESS · HOLD → RELEASE → RETRACT. 높이는 모두 센서 법선 기준입니다.</span><span class="o">→ events.csv · ft.csv · robot.csv</span></li>
+    <li><span class="n">7</span><span class="t">수동 누르기</span><span class="d">측정 밖에서도 Move 탭 Manual press로 지금 자리에서 −ẑ를 따라, 또는 좌표계 없이 베이스 −Z(바로 아래)로 눌렀다가 돌아옵니다.</span><span class="o">→ events.csv MANUAL_*</span></li>
+  </ol>
+</section>
+
+<section id="terms">
+  <h2>기호와 단위</h2>
+  <div class="tbl"><table class="lab">
+    <thead><tr><th>기호</th><th>뜻</th></tr></thead>
+    <tbody>
+      <tr><td>베이스 좌표</td><td>로봇 베이스 기준 x, y, z. 펜던트 Move 화면에서 Feature = Base로 보이는 값과 같습니다. 프로그램 안에서는 m, 화면과 파일에서는 mm.</td></tr>
+      <tr><td>TCP</td><td>로봇이 위치를 맞추는 점 = 압자 끝. <code>config.yaml</code>의 <code>ur.tcp</code> = 플랜지에서 X −50 mm, Z +60 mm (펜던트 TCP "hexsenbig"과 같게).</td></tr>
+      <tr><td>P1 · P4 · P13</td><td>탁셀 1 · 4 · 13 중심. 파일과 버튼에서는 P1 · P2 · P3으로 부릅니다 (P2 = 탁셀 4, P3 = 탁셀 13).</td></tr>
+      <tr><td>피치 · 폭</td><td>탁셀 중심 간격 5.5 mm (<code>sensor.pitch_mm</code>), 4 × 4 탁셀. P1에서 P4 · P13까지 설계 거리 = 3 × 5.5 = <strong>16.5 mm</strong>.</td></tr>
+      <tr><td>u, v, h</td><td>센서 좌표 [mm]. P1이 원점, u = 탁셀 1 → 4 방향, v = 탁셀 1 → 13 방향, h = 표면에서 법선(위쪽) 방향 높이. 경로 편집기 그림과 같은 방향입니다.</td></tr>
+      <tr><td>ẑ</td><td>센서 표면 법선(위쪽 단위벡터). 누르는 방향은 −ẑ.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="record">
+  <h2><span class="no">1</span>세 점 기록</h2>
+  <p>Teach 탭 Teach points 카드에서 압자 끝을 탁셀 1 · 4 · 13 중심 위에 차례로 놓고 Record P1 · P2 · P3을 누릅니다. 그때의 로봇 자세 6값(x, y, z, rx, ry, rz)이 그대로 저장됩니다.</p>
+  <ul>
+    <li><strong>저장</strong>: 누를 때마다 <code>teach_points/teach_points.json</code>(최신)과 <code>teach_points/history/</code>(시각 붙은 사본)에 씁니다. Edit values…로 숫자를 직접 넣거나 Load…로 예전 파일 · 측정 기록의 <code>meta.json</code>에서 불러올 수 있습니다.</li>
+    <li><strong>Go</strong>: 기록한 자세로 정확히 돌아갑니다. 지금 위치에서 5 mm 올라가 → 목표 위 5 mm로 이동 → 내려갑니다.</li>
+    <li><strong>위치와 자세 둘 다 씁니다</strong>: 위치는 ②에서 표면 점이 되고, 회전값은 ④에서 측정 자세가 됩니다. 그래서 기록할 때의 압자 자세가 곧 측정 자세입니다.</li>
+  </ul>
+  <p class="muted">한 점 방식(Probe P1 and build frame)은 P1만 기록하고, 센서가 베이스 바닥과 평행하다고 보고 P4 = P1 + 16.5 mm × 행 방향, P13 = P1 + 16.5 mm × 열 방향으로 놓습니다. 행 방향은 베이스 ±X · ±Y 또는 Tool X 중에서 고릅니다.</p>
+</section>
+
+<section id="surface">
+  <h2><span class="no">2</span>표면 높이 찾기</h2>
+  <p>Surface height 카드에서 두 방식 중 하나를 고릅니다. 어느 쪽이든 x, y는 기록한 위치 그대로이고 z만 정해집니다. 압자를 기울여 기록했어도 바로 아래(베이스 −Z)로 잽니다.</p>
+  <figure>
+    <div class="svgbox">
+      <svg viewBox="0 0 680 245" role="img" aria-label="왼쪽 Probe 방식: 기록한 자세에서 베이스 아래로 0.5 mm/s로 내려가 0.3 N이 30 ms 이어진 첫 위치가 표면 점. 오른쪽 Recorded 방식: 움직이지 않고 기록한 끝 높이에서 gap을 뺀 점이 표면 점.">
+        <defs>
+          <marker id="m2a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="f-a"/></marker>
+        </defs>
+        <text x="24" y="24" class="b">Probe (touch)</text>
+        <text x="24" y="42" class="m">닿을 때까지 내려가서 잰다</text>
+        <rect x="24" y="190" width="290" height="26" class="sensor"/>
+        <text x="169" y="236" class="m" text-anchor="middle">센서</text>
+        <rect x="118" y="58" width="14" height="44" rx="2" class="rod"/>
+        <line x1="125" y1="108" x2="125" y2="184" class="ln-a dash" marker-end="url(#m2a)"/>
+        <circle cx="125" cy="190" r="5" class="f-a"/>
+        <text x="146" y="84">기록한 자세에서 시작</text>
+        <text x="146" y="148">베이스 −Z로 0.5 mm/s</text>
+        <text x="146" y="180">0.3 N이 30 ms 이어지면 표면 점</text>
+        <line x1="340" y1="12" x2="340" y2="236" class="ln-m dot"/>
+        <text x="368" y="24" class="b">Recorded (no contact)</text>
+        <text x="368" y="42" class="m">움직이지 않는다 · 지금 설정</text>
+        <rect x="368" y="190" width="290" height="26" class="sensor"/>
+        <text x="513" y="236" class="m" text-anchor="middle">센서</text>
+        <rect x="462" y="108" width="14" height="62" rx="2" class="rod"/>
+        <line x1="494" y1="170" x2="494" y2="190" class="ln"/>
+        <line x1="489" y1="170" x2="499" y2="170" class="ln"/>
+        <line x1="489" y1="190" x2="499" y2="190" class="ln"/>
+        <text x="506" y="185">gap (지금 0 mm)</text>
+        <circle cx="469" cy="190" r="5" class="f-a"/>
+        <text x="506" y="132">표면 점 = 기록한 끝 − gap</text>
+      </svg>
+    </div>
+    <figcaption>Probe는 접촉한 뒤 기록한 자세로 다시 올라갑니다. Recorded는 로봇이 움직이지 않으므로, 기록할 때 끝을 표면에 얼마나 정확히 댔는지가 그대로 표면 높이 정확도가 됩니다.</figcaption>
+  </figure>
+  <div class="tbl"><table class="lab">
+    <thead><tr><th></th><th>Probe (touch)</th><th>Recorded (no contact)</th></tr></thead>
+    <tbody>
+      <tr><td>움직임</td><td>기록 자세로 10 mm/s 이동 → 0.3 s 대기 → 힘 센서 영점(바이어스 끔 → 켬) → 베이스 −Z로 0.5 mm/s 하강 (툴 기울기와 상관없음) → 기록 자세로 복귀</td><td>없음</td></tr>
+      <tr><td>표면 점</td><td>누르는 힘이 0.3 N을 넘기 시작해서 30 ms 동안 계속 넘었을 때, <strong>처음 넘은 순간</strong>의 끝 위치 (잡음 한 번으로는 접촉으로 보지 않음)</td><td>기록한 끝 위치에서 베이스 Z로 gap만큼 아래</td></tr>
+      <tr><td>한계</td><td>Max descent(지금 0.3 mm)만큼 내려가도 닿지 않으면 ContactNotFound로 멈춤. 0 = 닿을 때까지</td><td>gap 0 – 20 mm</td></tr>
+      <tr><td>기록</td><td><code>TEACH_PROBE</code>, <code>TEACH_POINT</code></td><td><code>TEACH_POINT</code> (note: recorded, no contact, gap)</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted">코드: <code>core/experiment.py</code> <code>probe_point</code> · <code>_taxel_point</code> · <code>_descend_until_contact</code>. 접촉 판정 값은 <code>motion.f_contact</code> 0.3 N, <code>contact_hold_s</code> 30 ms (실측 RFT 잡음 σ 0.15 N, 최대 0.4 N 기준).</p>
+</section>
+
+<section id="frame">
+  <h2><span class="no">3</span>좌표계 T와 G 만들기</h2>
+  <p>Build frame을 누르면 세 표면 점으로 좌표계를 <strong>두 개</strong> 만듭니다. 하나는 방향만 필요한 곳에 쓰는 직교 좌표계 T이고, 다른 하나는 위치를 정하는 G입니다.</p>
+
+  <h3>T: 직교 좌표계 (방향 · 높이용)</h3>
+  <pre class="formula">x̂ = (P4 − P1) / |P4 − P1|
+ẑ = x̂ × (P13 − P1) 을 길이 1로, 아래를 향하면 뒤집어 위쪽으로
+ŷ = ẑ × x̂                         <span class="c">원점 = P1</span></pre>
+  <p>세 축이 서로 직각이고 길이가 1입니다. 그래서 P13이 정확히 ŷ 방향에 있지 않으면 T로는 P13 자리를 다시 짚을 수 없습니다. T는 방향이 필요한 곳에만 씁니다.</p>
+
+  <p>법선 ẑ는 세 표면 점에서만 정해지므로 <strong>점들 사이 높이 차이가 그대로 기울기</strong>가 됩니다. 11-10 기록처럼 P13이 P1보다 2.4 mm 높으면 ẑ가 베이스 Z에서 약 9° 기울고, Normal to sensor와 측정 자세는 압자를 이 평면에 수직으로 돌립니다. 기록할 때의 툴 자세는 법선에 쓰지 않습니다 (Teach 탭 Sensor frame 카드의 Tool at P1 vs normal이 둘 사이 각).</p>
+
+  <h3>G: 세 점을 그대로 지나는 좌표 (위치용)</h3>
+  <pre class="formula">위치(mm) = P1 + (u / 16.5)·(P4 − P1) + (v / 16.5)·(P13 − P1) + h·ẑ
+
+탁셀 k:  r = (k − 1) ÷ 4 의 몫,  c = 나머지  →  u = 5.5·c,  v = 5.5·r</pre>
+  <p>u, v에 대해 일차식이라 (u, v) = (0, 0), (16.5, 0), (0, 16.5)에 넣으면 기록한 P1, P4, P13이 <strong>정확히</strong> 나옵니다. 나머지 13개 탁셀은 세 점 사이를 3등분한 자리입니다. 세 점 사이 거리가 16.5 mm가 아니거나, 각이 90°가 아니거나, 좌우가 뒤집혀 있어도 그대로 따라갑니다. 좌표를 맞추는 근사(최소제곱 등)는 하지 않습니다.</p>
+
+  <figure>
+    <div class="svgbox">
+      <svg class="wide" viewBox="0 0 640 330" role="img" aria-label="11-09에 기록한 세 점을 위에서 본 그림. G는 P1에서 P4와 P13으로 곧장 가는 두 축으로 16개 탁셀을 놓아 세 점을 그대로 지난다. 직교 좌표계 T의 y축은 P13 반대쪽을 향해, T로 놓으면 13번이 기록한 P13에서 32.8 mm 떨어진다.">
+        <defs>
+          <marker id="m3a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="f-a"/></marker>
+          <marker id="m3w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="f-w"/></marker>
+          <marker id="m3k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="f-ink"/></marker>
+        </defs>
+        <!-- 탁셀 패드 4 mm (보간한 중심 기준) -->
+        <g>
+          <rect x="303.3" y="25.3" width="53.3" height="53.3" rx="4" class="pad"/>
+          <rect x="302.4" y="98.4" width="53.3" height="53.3" rx="4" class="pad"/>
+          <rect x="301.5" y="171.5" width="53.3" height="53.3" rx="4" class="pad"/>
+          <rect x="300.5" y="244.6" width="53.3" height="53.3" rx="4" class="pad"/>
+          <rect x="231.1" y="25.9" width="53.3" height="53.3" rx="4" class="pad"/>
+          <rect x="230.2" y="99.0" width="53.3" height="53.3" rx="4" class="pad"/>
+          <rect x="229.2" y="172.1" width="53.3" height="53.3" rx="4" class="pad"/>
+          <rect x="228.3" y="245.2" width="53.3" height="53.3" rx="4" class="pad"/>
+          <rect x="158.9" y="26.4" width="53.3" height="53.3" rx="4" class="pad"/>
+          <rect x="158.0" y="99.5" width="53.3" height="53.3" rx="4" class="pad"/>
+          <rect x="157.0" y="172.6" width="53.3" height="53.3" rx="4" class="pad"/>
+          <rect x="156.1" y="245.7" width="53.3" height="53.3" rx="4" class="pad"/>
+          <rect x="86.7" y="27.0" width="53.3" height="53.3" rx="4" class="pad"/>
+          <rect x="85.7" y="100.1" width="53.3" height="53.3" rx="4" class="pad"/>
+          <rect x="84.8" y="173.2" width="53.3" height="53.3" rx="4" class="pad"/>
+          <rect x="83.9" y="246.3" width="53.3" height="53.3" rx="4" class="pad"/>
+        </g>
+        <!-- 보간 격자 -->
+        <g class="ln-m">
+          <polyline points="257.8,52.6 256.8,125.7 255.9,198.8 255.0,271.9"/>
+          <polyline points="185.6,53.1 184.6,126.2 183.7,199.3 182.8,272.4"/>
+          <polyline points="113.3,53.7 112.4,126.8 111.5,199.9 110.5,273.0"/>
+          <polyline points="329.1,125.1 256.8,125.7 184.6,126.2 112.4,126.8"/>
+          <polyline points="328.1,198.2 255.9,198.8 183.7,199.3 111.5,199.9"/>
+          <polyline points="327.2,271.3 255.0,271.9 182.8,272.4 110.5,273.0"/>
+        </g>
+        <!-- G 축: P1 → P4, P1 → P13 -->
+        <line x1="330" y1="52" x2="327.3" y2="263.3" class="ln-a" marker-end="url(#m3a)"/>
+        <line x1="330" y1="52" x2="121.3" y2="53.6" class="ln-a" marker-end="url(#m3a)"/>
+        <!-- T의 ŷ -->
+        <line x1="336" y1="52.1" x2="541.5" y2="54.8" class="ln-w dash" marker-end="url(#m3w)"/>
+        <circle cx="549.5" cy="54.9" r="7" class="ring-w"/>
+        <!-- 탁셀 중심 -->
+        <g class="f-m">
+          <circle cx="257.8" cy="52.6" r="2.5"/><circle cx="185.6" cy="53.1" r="2.5"/>
+          <circle cx="329.1" cy="125.1" r="2.5"/><circle cx="256.8" cy="125.7" r="2.5"/><circle cx="184.6" cy="126.2" r="2.5"/><circle cx="112.4" cy="126.8" r="2.5"/>
+          <circle cx="328.1" cy="198.2" r="2.5"/><circle cx="255.9" cy="198.8" r="2.5"/><circle cx="183.7" cy="199.3" r="2.5"/><circle cx="111.5" cy="199.9" r="2.5"/>
+          <circle cx="255.0" cy="271.9" r="2.5"/><circle cx="182.8" cy="272.4" r="2.5"/><circle cx="110.5" cy="273.0" r="2.5"/>
+        </g>
+        <circle cx="330" cy="52" r="6" class="f-a"/>
+        <circle cx="327.2" cy="271.3" r="6" class="f-a"/>
+        <circle cx="113.3" cy="53.7" r="6" class="f-a"/>
+        <!-- 탁셀 번호 -->
+        <g>
+          <text x="311" y="43" class="m sm">1</text><text x="310" y="116" class="m sm">2</text><text x="309" y="189" class="m sm">3</text><text x="308" y="262" class="m sm">4</text>
+          <text x="239" y="44" class="m sm">5</text><text x="238" y="117" class="m sm">6</text><text x="237" y="190" class="m sm">7</text><text x="236" y="263" class="m sm">8</text>
+          <text x="167" y="44" class="m sm">9</text><text x="164" y="117" class="m sm">10</text><text x="163" y="190" class="m sm">11</text><text x="162" y="263" class="m sm">12</text>
+          <text x="92" y="45" class="m sm">13</text><text x="91" y="118" class="m sm">14</text><text x="90" y="191" class="m sm">15</text><text x="89" y="264" class="m sm">16</text>
+        </g>
+        <text x="330" y="16" text-anchor="middle" class="a">P1 · 원점 (0, 0)</text>
+        <text x="113" y="16" text-anchor="middle" class="a">P13 · (0, 16.5)</text>
+        <text x="327" y="318" text-anchor="middle" class="a">P4 · (16.5, 0)</text>
+        <text x="342" y="166" class="a">u</text>
+        <text x="149" y="44" text-anchor="middle" class="a">v</text>
+        <text x="440" y="44" text-anchor="middle" class="w">ŷ (T)</text>
+        <text x="549" y="30" text-anchor="middle" class="w">T로 놓은 13번</text>
+        <text x="549" y="82" text-anchor="middle" class="m">기록한 P13과 32.8 mm</text>
+        <!-- 베이스 방향 -->
+        <line x1="575" y1="300" x2="605" y2="300" class="ln" marker-end="url(#m3k)"/>
+        <line x1="575" y1="300" x2="575" y2="270" class="ln" marker-end="url(#m3k)"/>
+        <text x="610" y="304" class="m sm">+X</text>
+        <text x="575" y="262" text-anchor="middle" class="m sm">+Y</text>
+        <text x="590" y="322" text-anchor="middle" class="m sm">베이스, 위에서 봄</text>
+      </svg>
+    </div>
+    <figcaption>11-09에 기록한 세 점을 위에서 본 그림입니다 (실제 비율, 탁셀 사각형 = 4 mm). 파란 선이 G의 u, v 축이고, 16개 탁셀 중심은 그 사이를 3등분해 놓습니다. P13이 P1 → P4 방향의 오른쪽에 있어서 직교 좌표계 T의 ŷ는 P13 반대쪽을 향합니다. 위치를 T로 정하면 13번이 32.8 mm 엉뚱한 곳에 놓이므로 위치에는 G를 씁니다. ẑ(법선)는 화면 밖 위쪽입니다.</figcaption>
+  </figure>
+
+  <h3>어디에 무엇을 쓰나</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>쓰는 곳</th><th>좌표계</th><th>코드</th></tr></thead>
+    <tbody>
+      <tr><td>탁셀 중심 · 경로 점의 위치</td><td>G (같은 보간식)</td><td><span class="mono">frames.taxel_points</span>, <span class="mono">grid_to_base</span></td></tr>
+      <tr><td>화면 · robot.csv의 su, sv, sh (센서 좌표)</td><td>G</td><td><span class="mono">tool_angles</span>, <span class="mono">logger</span>, <span class="mono">sync</span></td></tr>
+      <tr><td>Jog의 sensor 방향</td><td>G의 축 방향</td><td><span class="mono">Experiment.jog</span></td></tr>
+      <tr><td>누르는 방향 (−ẑ), 높이 h (5 mm · 1 mm · 누르는 깊이 · 제하 높이)</td><td>T의 ẑ (G의 h 축과 같음)</td><td><span class="mono">set_frame</span>, <span class="mono">_pose_at</span></td></tr>
+      <tr><td>Teach 탭의 Tilt, 화면의 tilt · yaw, Align "Normal to sensor surface"</td><td>T</td><td><span class="mono">tilt_deg</span>, <span class="mono">align</span></td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>11-09에 기록한 점으로 계산해 보기</h3>
+  <div class="tbl"><table class="lab">
+    <thead><tr><th></th><th class="num">x mm</th><th class="num">y mm</th><th class="num">z mm</th><th>센서 좌표 (u, v, h)</th></tr></thead>
+    <tbody>
+      <tr><td>P1 (탁셀 1)</td><td class="num">−525.523</td><td class="num">72.263</td><td class="num">26.914</td><td>(0, 0, 0)</td></tr>
+      <tr><td>P4 (탁셀 4)</td><td class="num">−525.734</td><td class="num">55.815</td><td class="num">26.985</td><td>(16.5, 0, 0)</td></tr>
+      <tr><td>P13 (탁셀 13)</td><td class="num">−541.773</td><td class="num">72.138</td><td class="num">28.037</td><td>(0, 16.5, 0)</td></tr>
+      <tr><td>탁셀 6 (보간)</td><td class="num">−531.010</td><td class="num">66.739</td><td class="num">27.312</td><td>(5.5, 5.5, 0)</td></tr>
+      <tr><td>탁셀 16 (보간)</td><td class="num">−541.984</td><td class="num">55.690</td><td class="num">28.108</td><td>(16.5, 16.5, 0)</td></tr>
+    </tbody>
+  </table></div>
+  <dl class="kv">
+    <dt>P1 → P4</dt><dd>16.45 mm (설계 16.5)</dd>
+    <dt>P1 → P13</dt><dd>16.25 mm (설계 16.5)</dd>
+    <dt>두 방향 사이 각</dt><dd>88.81° (설계 90°)</dd>
+    <dt>P4 · P13 높이 (P1 기준)</dt><dd>+0.07 mm · +1.12 mm</dd>
+    <dt>센서 기울기 (Tilt)</dt><dd>3.96° (법선과 베이스 Z 사이)</dd>
+  </dl>
+  <p class="muted">Teach mode는 <code>three_point no contact</code>, gap 0 mm였으므로 위 세 점은 Record한 끝 위치 그대로입니다.</p>
+</section>
+
+<section id="calib">
+  <h2><span class="no">4</span>보정: 무엇을 어떻게 맞추나</h2>
+  <p>따로 보정 단계가 있는 것은 아니고, 좌표계를 만드는 방식 자체가 보정 역할을 합니다. 맞추는 것과 맞추지 않는 것을 나누면 이렇습니다.</p>
+
+  <h3>위치: 세 점을 고정하고 사이를 나눔</h3>
+  <p>G가 센서를 놓은 위치 · 돌아간 각 · 좌우 뒤집힘 · 실제 간격(16.45 mm 등) · 직각이 아닌 정도 · 기울기를 한꺼번에 흡수합니다. 세 점에서의 오차는 만드는 방식상 0입니다. 그 사이 탁셀은 직선 보간이므로 센서 표면이 평면이고 탁셀 간격이 고르다는 가정 위에서 맞습니다. P1은 언제나 원점이라 다른 점이 틀려도 P1은 움직이지 않습니다.</p>
+
+  <h3>자세: yaw는 P1 기록 그대로, 압자 면은 센서 면과 평행</h3>
+  <pre class="formula">R′ = 툴 Z = −ẑ,  툴 X = P1 기록 자세(R1)의 툴 X를 센서 면에 투영,  툴 Y = Z × X
+<span class="c">R1에서 기울기만 고친 것. yaw(robot.csv yaw)는 R1과 같고, 모든 탁셀에서 같은 자세</span></pre>
+  <p>측정(Start), Dry run, Check reach, Teach 탭의 Go가 모두 이 자세 하나(<code>run_rotvec</code>)를 씁니다. 툴 축이 법선과 일치하므로 <strong>압자 면 전체가 센서 면과 나란히 닿고, 툴 축 = 누르는 방향</strong>입니다. 위치는 G로 정한 점 그대로입니다. Move 탭 Align tool의 <strong>Normal to sensor</strong> 버튼은 같은 보정을 지금 자리에서 한 번 합니다(<code>frames.normal_rotvec</code>). yaw는 ±J6 조그로 맞춥니다. Sensor frame 카드의 Tool at P1 vs normal이 R1에서 R′까지 기울기를 고치는 각입니다.</p>
+  <p>자세를 바꿀 때는 로봇이 설정한 TCP(<code>config.yaml</code>의 <code>ur.tcp</code>)를 중심으로 돕니다. 그래서 <strong>TCP가 실제 압자 끝과 같아야</strong> 돌려도 끝이 제자리에 있습니다. 실제 끝이 그 점에서 e만큼 떨어져 있으면 툴을 θ만큼 돌릴 때 끝이 옆으로 옮겨 갑니다.</p>
+  <figure>
+    <div class="svgbox">
+      <svg viewBox="0 0 460 200" role="img" aria-label="설정한 TCP를 중심으로 툴을 θ 돌리면 e만큼 떨어진 실제 압자 끝이 원호를 따라 2e·sin(θ/2)만큼 옮겨 간다.">
+        <defs>
+          <marker id="m4w" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="f-w"/></marker>
+        </defs>
+        <path d="M 270 150 A 120 120 0 0 0 227.1 58.1" class="ln-m dash"/>
+        <line x1="150" y1="150" x2="270" y2="150" class="ln"/>
+        <line x1="150" y1="150" x2="227.1" y2="58.1" class="ln-m dash"/>
+        <path d="M 180 150 A 30 30 0 0 0 169.3 127" class="ln"/>
+        <line x1="270" y1="150" x2="230.2" y2="65.4" class="ln-w" marker-end="url(#m4w)"/>
+        <circle cx="150" cy="150" r="5" class="f-ink"/>
+        <circle cx="270" cy="150" r="5" class="f-a"/>
+        <circle cx="227.1" cy="58.1" r="5" class="ring-w"/>
+        <text x="188" y="138">θ</text>
+        <text x="210" y="142" text-anchor="middle">e</text>
+        <text x="150" y="172" text-anchor="middle">설정한 TCP</text>
+        <text x="150" y="187" text-anchor="middle" class="m">(돌리는 중심)</text>
+        <text x="270" y="172" text-anchor="middle" class="a">실제 압자 끝</text>
+        <text x="227" y="42" text-anchor="middle">θ만큼 돌린 뒤의 끝</text>
+        <text x="262" y="100" class="w">옮겨 간 거리 = 2e·sin(θ/2)</text>
+      </svg>
+    </div>
+    <figcaption>TCP가 실제 끝과 같으면(e = 0) 얼마를 돌려도 끝은 제자리입니다. 11-10 오전까지는 TCP 설정이 실제 끝과 크게 달라, 각을 바꿀 때마다 로봇이 크게 움직였습니다. 그 영향을 피하려고 넣었던 기능(기록 자세 그대로 쓰기, 세 자세 보간, 요까지 바꾸는 정렬)은 11-10에 정리했습니다.</figcaption>
+  </figure>
+  <div class="tbl"><table>
+    <thead><tr><th>θ (돌리는 각)</th><th class="num">e = 1 mm</th><th class="num">e = 10 mm</th><th class="num">e = 78 mm (X −50, Z 60 설정)</th></tr></thead>
+    <tbody>
+      <tr><td>3.7° (11-09 기록 자세를 법선으로 세움)</td><td class="num">0.06 mm</td><td class="num">0.65 mm</td><td class="num">5.0 mm</td></tr>
+      <tr><td>9.1° (11-10 세 점 평면)</td><td class="num">0.16 mm</td><td class="num">1.6 mm</td><td class="num">12.4 mm</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>높이와 누르는 방향</h3>
+  <p>모든 높이(이동 높이 5 mm, 빠른 하강 끝 1 mm, 누르는 깊이, 제하 높이)는 세 점이 만든 평면에서 법선 ẑ 방향으로 잽니다. 누르는 방향도 −ẑ입니다. 11-09 점에서는 법선이 베이스 Z에서 3.96° 기울어 있으므로 압자도 연직이 아니라 이 법선을 따라 내려갑니다. 측정 자세(R′)에서는 툴 축도 이 법선과 일치합니다.</p>
+
+  <h3>힘 영점</h3>
+  <p>탁셀마다 누르기 직전 공중에서 0.3 s 기다린 뒤 RFT 바이어스를 끔 → 켬 합니다(끈 채 50 ms, 켠 뒤 100 ms). 툴 무게와 장착 예압이 빠진 상태에서 힘을 재므로, 접촉 판정 0.3 N과 힘 단계가 매번 같은 기준에서 시작합니다. 이 동안은 안전 감시의 힘 판단을 잠깐 쉽니다.</p>
+
+  <h3>맞추지 않는 것</h3>
+  <ul>
+    <li><strong>인덴터의 돌아간 각(yaw)</strong>: 경로 편집기의 인덴터 그림은 핀 줄이 탁셀 1 → 4 방향과 나란하다고 보고 그립니다. 실제 방향은 P1 기록 자세의 yaw가 정합니다(±J6으로 맞춤).</li>
+    <li><strong>센서 표면이 평면이 아닌 정도</strong>: 세 점 사이는 평면으로 보간합니다. 접촉 탐색을 켜면 점마다 실제 접촉 높이를 다시 찾으므로 이 영향은 사라집니다.</li>
+    <li><strong>TCP 설정값 자체</strong>: 프로그램이 고치지 않습니다. 펜던트에서 잰 실제 압자 끝 값을 <code>ur.tcp</code>에 넣어야 합니다.</li>
+  </ul>
+</section>
+
+<section id="checks">
+  <h2>검사와 경고</h2>
+  <p>좌표계를 만든 직후 두 가지 검사를 합니다. 둘 다 좌표계를 고치지는 않고 알려 주기만 합니다.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>검사</th><th>기준</th><th>보이는 곳</th><th>11-09 점</th></tr></thead>
+    <tbody>
+      <tr><td>설계 비교 (<span class="mono">check_teach</span>)</td><td>피치 5.5 ± 0.1 mm, 두 축 사이 각 90 ± 1°</td><td>Teach 탭 Tilt · Pitch · Angle과 경고 줄. 각이 틀리면 먼 모서리가 밀리는 거리 = 16.5 mm × tan(각 차이)</td><td>각 88.81° → "먼 모서리 약 0.34 mm" 경고</td></tr>
+      <tr><td>크게 틀린 점 (<span class="mono">teach_mismatch</span>)</td><td>거리 16.5 ± 1 mm, 각 90 ± 3°, P4 · P13 높이 ± 1 mm 중 하나라도 넘으면</td><td>"Check the taught points" 창. P1은 기준이라 탓하지 않고 P4 · P13을 확인하라고 안내</td><td>P13 높이 +1.12 mm로 창이 뜸</td></tr>
+    </tbody>
+  </table></div>
+  <p>경고가 떠도 측정은 기록한 세 점을 그대로 따라갑니다. P4나 P13이 정말 그 탁셀 위인지는 Teach 탭 Teach points 줄의 Go(Go height만큼 위)로 가서 눈으로 확인합니다. 이 버튼은 측정과 같은 위치 · 자세로 갑니다.</p>
+</section>
+
+<section id="path">
+  <h2><span class="no">5</span>경로를 웨이포인트로</h2>
+  <p>경로는 <strong>인덴터 기준점</strong>(인덴터 탭에서 고른 중점 = 로봇 TCP)이 갈 센서 좌표 (u, v) 목록입니다. 탁셀 번호 순서, 그린 선, CSV, Fit path 중 어느 것으로 만들어도 마지막에는 (u, v)가 됩니다.</p>
+  <ul>
+    <li><strong>Fit path</strong>: 인덴터 전체가 센서 경계 안에 있도록 기준점이 갈 수 있는 범위 = 경계 − 인덴터 외곽. 그 안을 2.75 mm 간격 지그재그로 채우고, 끝까지 닿도록 마지막 칸만 짧게 합니다. 경계 A = 탁셀 끝 (−2.0 … 18.5 mm), B = 탁셀 + 0.75 mm (−2.75 … 19.25 mm).</li>
+    <li><strong>위치</strong>: p = G(u, v, 0). 세 점이 만든 평면 위의 점입니다.</li>
+    <li><strong>자세</strong>: <code>run_rotvec()</code> = ④의 자세 R′ (모든 점 같음).</li>
+  </ul>
+  <div class="callout note"><span class="h">11-09 측정의 예</span>
+    <p>인덴터는 12핀 L자(위 두 줄 4칸, 아래 두 줄 2칸, 2.75 mm 픽셀), 기준점은 왼쪽 위 네 핀이 만나는 점이라 외곽은 u, v 모두 −2.75 … +8.25 mm입니다. 경계 B에서 기준점 범위 = (−2.75 + 2.75) … (19.25 − 8.25) = 0 … 11 mm. 2.75 mm 간격으로 0, 2.75, 5.5, 8.25, 11이 딱 맞아 5 × 5 = 25점이 나왔습니다.</p>
+  </div>
+</section>
+
+<section id="press">
+  <h2><span class="no">6</span>한 점 누르기</h2>
+  <p>웨이포인트마다 아래 순서를 밟습니다. 단계 이름은 <code>events.csv</code>와 <code>ft.csv</code>의 phase 칸에 그대로 남습니다. Protocol 카드의 Contact search를 켜면 힘 제어로, 끄면 위치 제어로 누릅니다.</p>
+  <figure>
+    <div class="svgbox">
+      <svg class="wide" viewBox="0 0 820 405" role="img" aria-label="시간에 따른 압자 높이. 접촉 탐색을 켜면 1 mm에서 누르는 속도로 접촉을 찾고 힘 단계마다 눌러 유지한다. 끄면 1 mm에서 표면 아래 0.3 mm까지 누르는 속도로 내려가 머문 뒤 2 mm까지 올라온다.">
+        <!-- 접촉 탐색 켬 -->
+        <text x="12" y="22" class="b">접촉 탐색 켬 (Contact search on)</text>
+        <g class="ln-m dot">
+          <line x1="150" y1="34" x2="150" y2="198"/><line x1="205" y1="34" x2="205" y2="198"/><line x1="345" y1="34" x2="345" y2="198"/>
+          <line x1="645" y1="34" x2="645" y2="198"/><line x1="720" y1="34" x2="720" y2="198"/><line x1="790" y1="34" x2="790" y2="198"/>
+        </g>
+        <g text-anchor="middle">
+          <text x="120" y="46" class="ph">MOVE</text><text x="177.5" y="46" class="ph">BIAS</text><text x="275" y="46" class="ph">DESCEND</text>
+          <text x="495" y="46" class="ph">PRESS · HOLD (힘 단계마다)</text><text x="682.5" y="46" class="ph">RELEASE</text><text x="755" y="46" class="ph">RETRACT</text>
+        </g>
+        <g text-anchor="end">
+          <text x="82" y="64" class="m sm">5 mm</text><text x="82" y="134" class="m sm">1 mm</text><text x="82" y="164" class="m sm">0 표면</text>
+        </g>
+        <line x1="90" y1="160" x2="800" y2="160" class="ln-m dash"/>
+        <polyline points="90,60 205,60 250,130 345,160 360,164 420,164 435,168 495,168 510,174 570,174 585,180 645,180 680,161 720,161 790,60 800,60" class="ln-a"/>
+        <circle cx="345" cy="160" r="4.5" class="f-w"/>
+        <text x="352" y="150" class="w">접촉</text>
+        <text x="234" y="92" class="m sm">10 mm/s</text>
+        <text x="266" y="128" class="m sm">누르는 속도</text>
+        <g text-anchor="middle">
+          <text x="390" y="194" class="m sm">0.5 N</text><text x="465" y="194" class="m sm">1 N</text><text x="540" y="194" class="m sm">2 N</text><text x="615" y="194" class="m sm">3 N</text>
+        </g>
+        <!-- 접촉 탐색 끔 -->
+        <text x="12" y="222" class="b">접촉 탐색 끔 (Contact search off) · 11-09 측정</text>
+        <g class="ln-m dot">
+          <line x1="150" y1="234" x2="150" y2="398"/><line x1="205" y1="234" x2="205" y2="398"/><line x1="265" y1="234" x2="265" y2="398"/>
+          <line x1="400" y1="234" x2="400" y2="398"/><line x1="500" y1="234" x2="500" y2="398"/><line x1="700" y1="234" x2="700" y2="398"/>
+          <line x1="790" y1="234" x2="790" y2="398"/>
+        </g>
+        <g text-anchor="middle">
+          <text x="120" y="246" class="ph">MOVE</text><text x="177.5" y="246" class="ph">BIAS</text><text x="235" y="246" class="ph">DESCEND</text>
+          <text x="332.5" y="246" class="ph">PRESS</text><text x="450" y="246" class="ph">HOLD</text><text x="600" y="246" class="ph">RELEASE</text><text x="745" y="246" class="ph">RETRACT</text>
+        </g>
+        <g text-anchor="end">
+          <text x="82" y="264" class="m sm">5 mm</text><text x="82" y="304" class="m sm">2 mm</text><text x="82" y="334" class="m sm">1 mm</text>
+          <text x="82" y="364" class="m sm">0 표면</text><text x="82" y="386" class="m sm">−0.3 mm</text>
+        </g>
+        <line x1="90" y1="360" x2="800" y2="360" class="ln-m dash"/>
+        <polyline points="90,260 205,260 265,330 400,382 500,382 680,300 700,300 790,260 800,260" class="ln-a"/>
+        <text x="300" y="336" class="m sm">누르는 속도</text>
+        <text x="450" y="376" text-anchor="middle" class="m sm">깊이 0.3 mm</text>
+        <text x="690" y="346" text-anchor="end" class="m sm">누르는 속도</text>
+        <text x="695" y="292" text-anchor="end" class="m sm">Release height 2 mm</text>
+      </svg>
+    </div>
+    <figcaption>시간에 따른 압자 끝 높이 h (표면 = 0, 법선 방향). 모양만 보이도록 그린 그림이라 높이와 시간 눈금은 고르지 않습니다. 접촉 탐색을 켠 경우의 힘 단계 깊이는 센서가 얼마나 단단한지에 따라 달라집니다.</figcaption>
+  </figure>
+
+  <h3>접촉 탐색 켬</h3>
+  <div class="tbl"><table class="lab">
+    <thead><tr><th>단계</th><th>하는 일</th><th>속도 · 시간</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">MOVE</td><td>점 위 5 mm(z_safe)로 공중 이동. 자세는 ④의 R′</td><td>50 mm/s</td></tr>
+      <tr><td class="mono">BIAS</td><td>0.3 s 기다린 뒤 힘 센서 영점</td><td>약 0.45 s</td></tr>
+      <tr><td class="mono">DESCEND</td><td>1 mm(z_near)까지 빠르게 → 이어서 −ẑ로 천천히 내려가며 접촉 찾기. 0.3 N이 30 ms 이어지면 접촉, 처음 넘은 순간의 위치가 접촉점. <code>CONTACT</code> 이벤트의 <code>h_um</code> = 접촉점이 티칭한 평면에서 몇 µm인지</td><td>10 mm/s → 누르는 속도 (기본 1 mm/s), Max descent까지</td></tr>
+      <tr><td class="mono">PRESS · HOLD</td><td>힘 단계(기본 0.5 · 1 · 2 · 3 N)마다 목표 힘을 서서히 올린 뒤 유지. 법선 방향 속도 = 0.4 mm/s/N × (목표 − 측정 힘), ±2 mm/s로 제한. 접촉점에서 1.5 mm(d_max)보다 깊어지면 정지</td><td>ramp 1 N/s, hold 3 s</td></tr>
+      <tr><td class="mono">RELEASE</td><td>목표 힘을 0 N까지 내린 뒤 유지</td><td>1 N/s, 0.3 s</td></tr>
+      <tr><td class="mono">RETRACT</td><td>5 mm로 올라감</td><td>10 mm/s</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>접촉 탐색 끔 (11-09 설정)</h3>
+  <div class="tbl"><table class="lab">
+    <thead><tr><th>단계</th><th>하는 일</th><th>11-09 값</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">MOVE</td><td>이동 높이 = 5 mm와 Release height 중 높은 쪽</td><td>5 mm, 50 mm/s</td></tr>
+      <tr><td class="mono">BIAS</td><td>힘 센서 영점</td><td>약 0.45 s</td></tr>
+      <tr><td class="mono">DESCEND</td><td>1 mm까지</td><td>10 mm/s</td></tr>
+      <tr><td class="mono">PRESS</td><td>티칭한 평면에서 Press depth 아래까지 직선 이동. 힘 제어 없이 위치로만 누르므로 힘은 표면 높이와 단단함에 따라 정해짐</td><td>1 mm → −0.3 mm, 0.25 mm/s → 5.2 s</td></tr>
+      <tr><td class="mono">HOLD</td><td>그 자리에서 머묾</td><td>3 s</td></tr>
+      <tr><td class="mono">RELEASE</td><td>Release height까지 올라와 기다림</td><td>−0.3 → +2 mm, 9.2 s + 0.3 s</td></tr>
+      <tr><td class="mono">RETRACT</td><td>이동 높이로</td><td>10 mm/s</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted">11-09 events.csv의 단계 사이 시간(PRESS 5.2 s, RELEASE 9.5 s)이 위 계산과 같습니다. 누르는 속도는 Protocol 카드 Press speed(0.05 – 5 mm/s, 지금 0.25 mm/s)입니다. 코드: <code>Experiment.measure</code> · <code>_press_force_steps</code> · <code>_press_to_depth</code>.</p>
+</section>
+
+<section id="manual">
+  <h2><span class="no">7</span>수동 누르기 (Manual press)</h2>
+  <p>Move 탭 <strong>Manual press</strong> 카드에서 방향을 고릅니다. <strong>Base −Z</strong>는 좌표계 없이 지금 끝 위치에서 바로 아래(베이스 −Z)로 접촉을 찾고(Search up to까지, 누르는 속도로), 접촉점에서 Depth past contact만큼 더 누르거나 목표 힘까지 눌러 머문 뒤 바로 위로 돌아옵니다. 툴 자세는 바꾸지 않으므로, 압자를 기울여도 누르는 자리(x, y)는 같습니다. 접촉점 + 그 자세를 <strong>Use contact as P1 / P2 / P3</strong>로 기록할 수 있습니다(코드: <code>Experiment.press_down</code>). 아래 표는 <strong>Sensor normal</strong>입니다.</p>
+  <p>Sensor normal은 측정이 아니어도 지금 자리에서 법선을 따라 누릅니다. 지금 TCP 바로 아래 평면 위 점 p₀ = TCP − h·ẑ를 잡고, 그 점을 지나는 법선 위에서만 오르내립니다(u · v 그대로). Teach 탭의 Go나 센서 조그(±u · ±v)로 원하는 곳 위에 놓고 누르면 됩니다. 코드: <code>Experiment.press_normal</code>.</p>
+  <div class="tbl"><table class="lab">
+    <thead><tr><th>단계</th><th>하는 일</th><th>속도 · 시간</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">MANUAL_LEVEL</td><td>툴 Z가 −ẑ와 0.01° 넘게 다를 때만. 표면에서 5 mm보다 가까우면 먼저 5 mm로 올라간 뒤, TCP를 중심으로 기울기만 돌려 R′(④)로. yaw는 그대로</td><td>10 mm/s, 회전은 Align과 같은 속도</td></tr>
+      <tr><td class="mono">MANUAL_DESCEND</td><td>표면 위 1 mm까지 (이미 그보다 낮으면 건너뜀)</td><td>10 mm/s</td></tr>
+      <tr><td class="mono">MANUAL_PRESS · HOLD</td><td><strong>To depth</strong>: 평면 아래 Depth까지 직선 이동 후 Hold 동안 머묾. 힘 제어 없음<br><strong>To force</strong>: <span class="mono">MANUAL_SEARCH</span>로 접촉(0.3 N, 30 ms)을 찾고, Protocol 카드 Ramp로 목표 힘까지 올려 Hold 동안 힘 제어로 유지</td><td>Press speed (0.05 – 5 mm/s), Hold</td></tr>
+      <tr><td class="mono">MANUAL_RELEASE</td><td>To depth: 1 mm(출발이 더 낮으면 출발 높이)까지 올라옴. To force: 0 N까지 내리고 0.3 s, 그다음 올라옴</td><td>Press speed</td></tr>
+      <tr><td class="mono">MANUAL_RETRACT</td><td>출발한 높이로. 끝 자세는 출발 위치 (평행 자세로 바꿨으면 그 자세)</td><td>10 mm/s</td></tr>
+    </tbody>
+  </table></div>
+  <h3>막는 것</h3>
+  <ul>
+    <li>좌표계가 없을 때, 표면에서 20 mm보다 높을 때 (멀리서 빠르게 내려오지 않게).</li>
+    <li>To depth: Depth가 압입 깊이 한계(d_max)보다 깊을 때, 이미 목표 깊이보다 깊을 때.</li>
+    <li>To force: 목표 힘이 정지 한계 이상일 때, 또는 0.3 N 이하일 때. 0.3 N은 "닿았다"고 보는 기준 힘이라, 목표가 이보다 작으면 접촉을 알아챈 순간 이미 목표를 넘어 있습니다. 센서 잡음(최대 약 0.4 N)과도 구별되지 않습니다.</li>
+    <li>접촉한 채로 압자를 돌려야 할 때 (끝을 중심으로 돌면 표면을 긁음).</li>
+    <li>To force의 접촉 찾기는 Max descent와 "평면 아래 d_max" 중 짧은 쪽까지만 내려갑니다. 누르는 동안 안전 감시가 켜져 있고 STOP · Space는 언제든 바로 세웁니다.</li>
+  </ul>
+  <p>끝나면 카드 아래에 출발 높이, 유지할 때의 높이 h, 접촉 높이(To force), 유지 중 평균 · 최대 힘이 나옵니다. 가짜 장치(8 N/mm)로 0.5 mm 위에서 0.2 mm 깊이까지 누르면 경로가 법선에서 옆으로 0.02 mm 안에 머물고, 평균 힘 약 1.6 N으로 끝난 뒤 출발 자리에서 0.02 mm 안으로 돌아오는 것을 시험으로 확인했습니다.</p>
+</section>
+
+<section id="safety">
+  <h2>누르는 동안의 안전 감시</h2>
+  <p>티칭 · 측정 · Go 같은 이동 중에는 안전 감시가 켜져 있고, 아래 중 하나라도 넘으면 로봇을 바로 세웁니다(E-STOP). 대기 중에도 힘 한계는 봅니다(<code>watch_idle</code>).</p>
+  <div class="tbl"><table class="lab">
+    <thead><tr><th>항목</th><th class="num">한계</th><th>비고</th></tr></thead>
+    <tbody>
+      <tr><td>누르는 힘</td><td class="num">config 6 N · 11-09 15 N</td><td>11-09 첫 측정은 W1에서 10.02 N &gt; 10 N으로 멈췄고, 그 뒤 15 N으로 올렸습니다. 한계의 80%에서 경고만 한 번</td></tr>
+      <tr><td>옆 힘 √(Fx² + Fy²)</td><td class="num">2 N</td><td>미끄러짐 · 중심에서 벗어난 누름</td></tr>
+      <tr><td>토크 |Tx|, |Ty|</td><td class="num">0.15 N·m</td><td></td></tr>
+      <tr><td>힘 상승률</td><td class="num">200 N/s</td><td>충돌 징후 (약 5 ms 창)</td></tr>
+      <tr><td>데이터 끊김</td><td class="num">0.1 s</td><td>2 mm/s로 누르는 중이면 그동안 약 0.2 mm 더 들어감</td></tr>
+      <tr><td>압입 깊이</td><td class="num">1.5 mm</td><td>접촉 탐색 켬: 접촉점부터 잰 깊이. 끔: Press depth가 이보다 깊으면 시작을 거부</td></tr>
+      <tr><td>RFT 과부하 신호</td><td class="num">mask 0xFF</td><td></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="logs">
+  <h2>기록에 남는 것</h2>
+  <ul>
+    <li><strong>meta.json</strong>: <code>frame_T</code>(T), <code>grid_map</code>(G), <code>teach_points</code>(세 표면 점, m), <code>teach_check</code>, <code>teach_mode</code>, <code>teach_record</code>(Record한 자세 P1 – P3), <code>run_orientation</code>("normal to sensor, yaw as recorded at P1"), <code>path</code>, <code>indenter</code>, <code>sensor_bounds_mm</code>, <code>protocol</code>(press_speed 포함).</li>
+    <li><strong>robot.csv</strong>: 베이스 자세와 함께 <code>su</code> · <code>sv</code> · <code>sh</code>(G로 계산한 센서 좌표 mm), <code>tilt_v</code>(툴과 연직), <code>tilt_s</code>(툴과 센서 법선), <code>yaw</code>(툴 X와 탁셀 1 → 4), <code>indent_depth_mm</code> = max(0, −sh).</li>
+    <li><strong>events.csv</strong>: <code>TEACH_POINT</code>, <code>TEACH_DONE</code>(기울기 · 피치), <code>RUN_START</code>(누르는 방식 · 깊이 · 속도), 단계 이름, <code>CONTACT</code>(h_um), <code>TAXEL_DONE</code>. 수동 누르기는 <code>MANUAL_PRESS_START</code> · <code>MANUAL_*</code> 단계 · <code>MANUAL_PRESS_DONE</code>(출발 높이, 유지 높이, 평균 · 최대 힘), taxel 칸 = <code>manual</code>.</li>
+    <li><strong>teach_points/</strong>: Record · 값 입력 · 불러오기 때마다 최신 파일과 기록 사본.</li>
+  </ul>
+</section>
+
+<section id="today">
+  <h2>11-09 측정으로 본 결과</h2>
+  <p>19:04:42 측정(25점, 접촉 탐색 끔, 깊이 0.3 mm, 0.25 mm/s)의 <code>robot.csv</code>와 <code>ft.csv</code>를 점마다 모았습니다.</p>
+  <dl class="kv">
+    <dt>위치 (su, sv)</dt><dd>모든 점이 목표에서 0.02 mm 안</dd>
+    <dt>깊이 (sh 최저)</dt><dd>−0.317 … −0.345 mm (명령 −0.300 mm). 기록상 명령보다 0.02 – 0.05 mm 더 깊고, 원인은 아직 따져 보지 않았습니다</dd>
+    <dt>HOLD 중 힘</dt><dd>평균 7.8 – 9.9 N, 최대 10.46 N (W3)</dd>
+    <dt>툴 자세</dt><dd>측정 내내 tilt_v 0.34 – 0.45°, tilt_s 3.58 – 3.71°, yaw 49.37 – 49.41° (점 사이에서 거의 변하지 않음)</dd>
+  </dl>
+  <h3>HOLD 중 평균 힘 (N)</h3>
+  <div class="lgd" aria-hidden="true">
+    <span>7.8</span><i style="background:#b7d3f6"></i><i style="background:#86b6ef"></i><i style="background:#5598e7"></i><i style="background:#2a78d6"></i><i style="background:#1c5cab"></i><i style="background:#104281"></i><span>9.9 N</span>
+  </div>
+  <div class="tbl">
+    <table class="heat">
+      <thead><tr><th>v \ u (mm)</th><th>0</th><th>2.75</th><th>5.5</th><th>8.25</th><th>11</th><th>줄 평균</th></tr></thead>
+      <tbody>
+        <tr><th>0</th>
+          <td class="c" style="background:#104281;color:#fff" title="W1 · u 0, v 0 mm · 평균 9.60 N · 최대 10.22 N"><b>9.60</b><span>W1</span></td>
+          <td class="c" style="background:#2a78d6;color:#fff" title="W2 · u 2.75, v 0 mm · 평균 8.86 N · 최대 9.26 N"><b>8.86</b><span>W2</span></td>
+          <td class="c" style="background:#104281;color:#fff" title="W3 · u 5.5, v 0 mm · 평균 9.91 N · 최대 10.46 N"><b>9.91</b><span>W3</span></td>
+          <td class="c" style="background:#2a78d6;color:#fff" title="W4 · u 8.25, v 0 mm · 평균 8.94 N · 최대 9.28 N"><b>8.94</b><span>W4</span></td>
+          <td class="c" style="background:#104281;color:#fff" title="W5 · u 11, v 0 mm · 평균 9.82 N · 최대 10.30 N"><b>9.82</b><span>W5</span></td>
+          <td class="avg">9.43</td></tr>
+        <tr><th>2.75</th>
+          <td class="c" style="background:#1c5cab;color:#fff" title="W10 · u 0, v 2.75 mm · 평균 9.29 N · 최대 10.04 N"><b>9.29</b><span>W10</span></td>
+          <td class="c" style="background:#5598e7;color:#0b1d36" title="W9 · u 2.75, v 2.75 mm · 평균 8.72 N · 최대 9.22 N"><b>8.72</b><span>W9</span></td>
+          <td class="c" style="background:#104281;color:#fff" title="W8 · u 5.5, v 2.75 mm · 평균 9.59 N · 최대 10.08 N"><b>9.59</b><span>W8</span></td>
+          <td class="c" style="background:#2a78d6;color:#fff" title="W7 · u 8.25, v 2.75 mm · 평균 8.93 N · 최대 9.48 N"><b>8.93</b><span>W7</span></td>
+          <td class="c" style="background:#1c5cab;color:#fff" title="W6 · u 11, v 2.75 mm · 평균 9.53 N · 최대 10.12 N"><b>9.53</b><span>W6</span></td>
+          <td class="avg">9.21</td></tr>
+        <tr><th>5.5</th>
+          <td class="c" style="background:#5598e7;color:#0b1d36" title="W11 · u 0, v 5.5 mm · 평균 8.77 N · 최대 9.22 N"><b>8.77</b><span>W11</span></td>
+          <td class="c" style="background:#b7d3f6;color:#0b1d36" title="W12 · u 2.75, v 5.5 mm · 평균 8.03 N · 최대 8.52 N"><b>8.03</b><span>W12</span></td>
+          <td class="c" style="background:#5598e7;color:#0b1d36" title="W13 · u 5.5, v 5.5 mm · 평균 8.72 N · 최대 9.20 N"><b>8.72</b><span>W13</span></td>
+          <td class="c" style="background:#b7d3f6;color:#0b1d36" title="W14 · u 8.25, v 5.5 mm · 평균 8.06 N · 최대 8.46 N"><b>8.06</b><span>W14</span></td>
+          <td class="c" style="background:#5598e7;color:#0b1d36" title="W15 · u 11, v 5.5 mm · 평균 8.77 N · 최대 9.22 N"><b>8.77</b><span>W15</span></td>
+          <td class="avg">8.47</td></tr>
+        <tr><th>8.25</th>
+          <td class="c" style="background:#2a78d6;color:#fff" title="W20 · u 0, v 8.25 mm · 평균 8.89 N · 최대 9.40 N"><b>8.89</b><span>W20</span></td>
+          <td class="c" style="background:#5598e7;color:#0b1d36" title="W19 · u 2.75, v 8.25 mm · 평균 8.56 N · 최대 8.98 N"><b>8.56</b><span>W19</span></td>
+          <td class="c" style="background:#2a78d6;color:#fff" title="W18 · u 5.5, v 8.25 mm · 평균 8.97 N · 최대 9.46 N"><b>8.97</b><span>W18</span></td>
+          <td class="c" style="background:#5598e7;color:#0b1d36" title="W17 · u 8.25, v 8.25 mm · 평균 8.54 N · 최대 8.98 N"><b>8.54</b><span>W17</span></td>
+          <td class="c" style="background:#2a78d6;color:#fff" title="W16 · u 11, v 8.25 mm · 평균 9.12 N · 최대 9.64 N"><b>9.12</b><span>W16</span></td>
+          <td class="avg">8.82</td></tr>
+        <tr><th>11</th>
+          <td class="c" style="background:#86b6ef;color:#0b1d36" title="W21 · u 0, v 11 mm · 평균 8.39 N · 최대 8.78 N"><b>8.39</b><span>W21</span></td>
+          <td class="c" style="background:#b7d3f6;color:#0b1d36" title="W22 · u 2.75, v 11 mm · 평균 7.82 N · 최대 8.24 N"><b>7.82</b><span>W22</span></td>
+          <td class="c" style="background:#86b6ef;color:#0b1d36" title="W23 · u 5.5, v 11 mm · 평균 8.47 N · 최대 8.98 N"><b>8.47</b><span>W23</span></td>
+          <td class="c" style="background:#b7d3f6;color:#0b1d36" title="W24 · u 8.25, v 11 mm · 평균 7.85 N · 최대 8.30 N"><b>7.85</b><span>W24</span></td>
+          <td class="c" style="background:#5598e7;color:#0b1d36" title="W25 · u 11, v 11 mm · 평균 8.62 N · 최대 9.16 N"><b>8.62</b><span>W25</span></td>
+          <td class="avg">8.23</td></tr>
+        <tr><th>칸 평균</th><td class="avg">8.99</td><td class="avg">8.40</td><td class="avg">9.13</td><td class="avg">8.46</td><td class="avg">9.17</td><td></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>표는 경로 편집기와 같은 방향입니다 (u 오른쪽, v 아래). 칸에 마우스를 올리면 최대 힘도 보입니다. 읽을 수 있는 것은 두 가지입니다.</p>
+  <ul>
+    <li><strong>u 방향으로 2.75 mm마다 오르내림</strong>: 기준점이 탁셀 중심 줄(u = 0, 5.5, 11)일 때 약 9.1 N, 그 사이(2.75, 8.25)일 때 약 8.4 N. 간격이 탁셀 피치의 절반이라, 인덴터 핀이 탁셀 위에 놓이는지 틈에 놓이는지에 따른 차이로 보입니다.</li>
+    <li><strong>v가 커질수록 줄 평균이 9.4 → 8.2 N</strong>: 평면이 v 쪽에서 실제 표면보다 조금 높게 잡혔거나, 그 쪽 탁셀이 조금 무른 경우 둘 다 이렇게 나옵니다. 이 기록만으로는 가를 수 없습니다. 0.3 mm에 약 9 N이면 대략 0.1 mm에 3 N꼴이라, 점 사이 힘 차이 2 N은 높이로 치면 0.1 mm 안쪽입니다 (센서 강성이 고르고 직선이라는 가정).</li>
+  </ul>
+</section>
+
+<section id="todo">
+  <h2>확인할 점</h2>
+  <div class="callout note"><span class="h">압자 면 기울기: 이제 기본으로 맞춤 (11-10)</span>
+    <p>11-09 측정은 기록 자세를 그대로 써서 압자 면이 센서 면과 3.7° 어긋나 있었습니다(툴 0.35°, 센서 평면 3.96°). 폭 11 mm 인덴터면 양 끝 높이 차가 약 0.71 mm로, 누르는 깊이 0.3 mm보다 컸습니다. 이제 측정 자세는 늘 툴 Z를 법선에 맞추므로 다음 측정부터 이 각은 0°입니다(robot.csv tilt_s로 확인).</p>
+    <p>힘이 25점에서 7.8 – 9.9 N으로 고르게 나온 것으로 보아, 평면 기울기 자체는 실제 센서 기울기일 가능성이 큽니다. 남은 확인 두 가지: 센서가 정말 3.96° 기울어 있는지(수평계나 눈으로), TCP 설정이 실제 압자 끝과 맞는지(틀린 거리 × 0.065만큼 위치가 옮겨 감. Teach 탭 Go(P1)에서 끝이 탁셀 1 중심에 오는지 보면 됩니다).</p>
+  </div>
+  <div class="callout warn"><span class="h">인덴터 핀 줄이 탁셀 줄과 나란한지</span>
+    <p>경로 편집기 · Fit path · 경계 검사는 인덴터 그림이 센서 위에 그대로(핀 줄이 탁셀 1 → 4와 나란하게) 놓인다고 보고 계산합니다. 지금 기록 자세는 툴 X가 탁셀 1 → 4 방향에서 49.4°(robot.csv yaw) 돌아가 있습니다. 압자를 플랜지에 어떻게 달았는지에 따라 핀 줄은 나란할 수도 있으니, Teach 탭 Go(P1)에서 핀 줄과 탁셀 줄을 눈으로 비교해 주세요. 어긋나 있으면 실제로 누르는 모양이 그림과 다르게 돌아가 있습니다.</p>
+  </div>
+  <div class="callout note"><span class="h">접촉 탐색을 끈 측정의 깊이 기준</span>
+    <p>접촉 탐색을 끄면 Press depth는 세 점이 만든 평면 기준입니다. Recorded(no contact) · gap 0으로 만들었으므로, Record할 때 끝을 표면에 얼마나 정확히 댔는지가 그대로 깊이 오차가 됩니다. 점마다 실제 접촉부터 재고 싶으면 Contact search를 켭니다.</p>
+  </div>
+</section>
+</main>
+</div>

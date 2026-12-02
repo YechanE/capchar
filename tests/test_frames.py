@@ -72,6 +72,92 @@ class FrameTests(unittest.TestCase):
         np.testing.assert_allclose(frames.grid_to_base(*self.p, 6.0, 0.0, 6.0), self.pad.center(2), atol=1e-12)
         np.testing.assert_allclose(frames.grid_to_base(*self.p, 18.0, 18.0, 6.0), self.pad.center(16), atol=1e-12)
 
+    def test_rotate_about_flange_matches_j6(self):
+        """J6만 돌린 자세 = UR5e 순기구학에서 q5만 바꾼 자세 (실제 장비 TCP: 축에서 X −50 mm)."""
+        from core import ur_kin
+        tcp = [-0.05, 0.0, 0.06, 0.0, 0.0, 0.0]
+        q = [-0.165491, -1.366427, 2.203523, -2.406834, -1.564552, 1.414748]   # 2026-10-27 실제 기록
+
+        def fk(q):
+            T = ur_kin.frames(q)[-1] @ ur_kin.pose_matrix(tcp)
+            return T[:3, 3], Rotation.from_matrix(T[:3, :3])
+
+        p0, R0 = fk(q)
+        for deg in (30.0, -5.0, 0.1):
+            p1, R1 = fk([*q[:5], q[5] + math.radians(deg)])
+            got = frames.rotate_about_flange([*p0, *R0.as_rotvec()], tcp, deg)
+            np.testing.assert_allclose(got[:3], p1, atol=1e-9)
+            self.assertLess((Rotation.from_rotvec(got[3:]) * R1.inv()).magnitude(), 1e-9)
+        self.assertAlmostEqual(np.linalg.norm(frames.rotate_about_flange([*p0, *R0.as_rotvec()], tcp, 180.0)[:3] - p0),
+                               0.1, places=9)                   # 끝은 반지름 50 mm 원 위로
+
+
+class GridMapTests(unittest.TestCase):
+    """기록한 P1 · P4 · P13이 설계와 달라도(거리 · 각 · 높이 · 거울 배치) 센서 좌표가 그 세 점을 꼭 지난다."""
+    CASES = {
+        "2026-11-09 (P1 off, tilted)": ([-0.47701, 0.08897, 0.04234], [-0.49196, 0.06892, 0.04026],
+                                        [-0.51192, 0.08894, 0.04036]),
+        "mirrored (1→4 −Y, 1→13 −X)": ([-0.448, 0.0689, 0.0381], [-0.447, 0.0539, 0.0381], [-0.467, 0.0690, 0.0381]),
+        "design": ([0.4, 0.1, 0.02], [0.4165, 0.1, 0.02], [0.4, 0.1165, 0.02]),
+    }
+
+    def test_points_land_exactly_on_their_grid_coordinates(self):
+        for name, (p1, p4, p13) in self.CASES.items():
+            with self.subTest(name):
+                G = frames.grid_map(p1, p4, p13, 5.5)
+                p1, p4, p13 = map(np.asarray, (p1, p4, p13))
+                for p, uv in ((p1, (0, 0)), (p4, (16.5, 0)), (p13, (0, 16.5)), (p4 + p13 - p1, (16.5, 16.5))):
+                    np.testing.assert_allclose(frames.to_grid(G, p), [*uv, 0.0], atol=1e-9)
+                # 측정 웨이포인트(grid_to_base)와 같은 보간
+                for u, v in ((5.5, 11.0), (2.75, 13.75), (-1.0, 18.0)):
+                    q = frames.grid_to_base(p1, p4, p13, u, v, 5.5)
+                    np.testing.assert_allclose(frames.to_grid(G, q), [u, v, 0.0], atol=1e-9)
+                # h = 세 점 평면에서 위로 잰 거리
+                nrm = frames.sensor_frame(p1, p4, p13)[:3, 2]
+                np.testing.assert_allclose(frames.to_grid(G, p13 + 0.0012 * nrm), [0, 16.5, 1.2], atol=1e-9)
+                a = frames.tool_angles([*p4, math.pi, 0, 0], frames.sensor_frame(p1, p4, p13), G)
+                np.testing.assert_allclose([a.su_mm, a.sv_mm, a.sh_mm], [16.5, 0, 0], atol=1e-9)
+
+
+class P1PinnedTests(unittest.TestCase):
+    def test_p1_never_moves_whatever_p4_and_p13_are(self):
+        # P4 · P13을 아무리 바꿔도 탁셀 1 위치 · 자세 · 센서 원점은 기록한 P1 그대로
+        rng = np.random.default_rng(7)
+        p1 = np.array([-0.477, 0.089, 0.0423])
+        rv1 = (Rotation.from_euler("z", 37, degrees=True) * Rotation.from_rotvec([math.pi, 0, 0])).as_rotvec()
+        for _ in range(50):
+            p4 = p1 + rng.uniform(-0.03, 0.03, 3) * [1, 1, 0.1]
+            p13 = p1 + rng.uniform(-0.03, 0.03, 3) * [1, 1, 0.1]
+            if np.linalg.norm(np.cross(p4 - p1, p13 - p1)) < 1e-5:
+                continue
+            np.testing.assert_array_equal(frames.taxel_points(p1, p4, p13)[1], p1)
+            np.testing.assert_allclose(frames.grid_to_base(p1, p4, p13, 0, 0, 5.5), p1, atol=0)
+            np.testing.assert_allclose(frames.to_grid(frames.grid_map(p1, p4, p13, 5.5), p1), 0, atol=1e-12)
+            T = frames.sensor_frame(p1, p4, p13)                  # 측정 자세 = P1 자세에서 기울기만 (요 그대로)
+            np.testing.assert_allclose(frames.tool_z(frames.normal_rotvec(rv1, T)), -T[:3, 2], atol=1e-12)
+            np.testing.assert_allclose(frames.sensor_frame(p1, p4, p13)[:3, 3], p1, atol=0)
+
+
+class TeachMismatchTests(unittest.TestCase):
+    def test_good_points_pass_even_with_hand_placement_error(self):
+        self.assertEqual(frames.teach_mismatch([0, 0, 0], [0.0168, 0.0004, 0.0003], [-0.0003, 0.0163, -0.0002], 5.5), [])
+
+    def test_points_from_2026_11_09_are_reported_from_p1(self):
+        # 실제 기록 (접촉 없이 세 점): 거리 · 각 · 높이를 P1 기준으로 알리고, P1은 기준이라 탓하지 않는다
+        p1, p4, p13 = [-0.47701, 0.08897, 0.04234], [-0.49196, 0.06892, 0.04026], [-0.51192, 0.08894, 0.04036]
+        lines = frames.teach_mismatch(p1, p4, p13, 5.5)
+        self.assertTrue(lines[0].startswith("P1 → P4: 25.0"))
+        self.assertIn("P1 → P13: 34.9", lines[1])
+        self.assertIn("Angle between them: 53.", lines[2])
+        self.assertIn("-2.08 / -1.98 mm", lines[3])
+        self.assertIn("P1 is the reference", lines[4])
+        self.assertFalse(any("wrong place" in s for s in lines))
+
+    def test_tilted_points_only_report_height(self):
+        lines = frames.teach_mismatch([0, 0, 0], [0.0165, 0, 0.002], [0, 0.0165, 0], 5.5)
+        self.assertEqual(len(lines), 5)
+        self.assertIn("+2.00 / +0.00 mm", lines[3])
+
 
 class PathTests(unittest.TestCase):
     def test_presets(self):

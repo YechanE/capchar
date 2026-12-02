@@ -32,8 +32,8 @@ from dataclasses import asdict
 from typing import Callable, Dict, Optional
 
 QUICK = {"stop", "pause", "resume", "abort", "set_f_stop", "set_limits", "set_watch_idle", "set_search_depth", "save_point",
-         "log_start", "log_stop", "log_status",
-         "trace_start", "trace_stop", "update_meta", "approx_poses",
+         "log_start", "log_stop", "log_status", "set_log_rate",
+         "trace_start", "trace_stop", "update_meta", "approx_poses", "cap_status", "cap_set", "cap_connect",
          "mock_collision", "mock_press", "mock_clear_force", "mock_wall", "ping", "close"}
 QUIET_LOG = ("명령 전송", "바이어스")          # 원본 FT_sensor_controller.py의 반복 로그 (탁셀마다 나옴)
 BASE_LOG_EN = {                                  # 원본 FT_sensor_controller.py는 고치지 않으므로 여기서 영어로
@@ -78,7 +78,20 @@ def build_rig(cfg: dict, hardware: bool, run_root, log: Optional[Callable[[str],
     limits.f_stop = min(limits.f_stop, 3.0)
     mock = cfg.get("mock", {})
     return MockRig(run_root, pad=pad, limits=limits, motion=motion, run_name=name or "sim",
-                   unlock_delay_s=float(mock.get("unlock_delay_s", 1.0)), log=log, log_autostart=auto)
+                   unlock_delay_s=float(mock.get("unlock_delay_s", 1.0)), log=log, log_autostart=auto,
+                   log_rate_hz=float(lg.get("rate_hz", 0.0)), cap_source=str(mock.get("cap", "mock")),
+                   cap_mount_rot=int(mock.get("cap_mount_rot", 0)))
+
+
+def cap_status(rig) -> dict:
+    """촉각 센서 상태 (GUI Taxels 창 · 머리 막대 칩). 센서가 없으면 source none."""
+    c = getattr(rig, "cap", None)
+    if c is None:
+        return {"source": "none", "connected": False, "error": "Tactile sensor disabled (config.yaml cap.enabled)"}
+    try:
+        return c.status()
+    except Exception as e:
+        return {"source": "unknown", "connected": False, "error": repr(e)}
 
 
 def _bad_indices(wps, bad) -> list:
@@ -97,23 +110,28 @@ def _job_run(e, wps, protocol, resume=False):
 
 def _job_dry(e, wps, offset):
     h = e.motion.z_safe + offset
-    bad = [i for i, wp in enumerate(wps) if not e.robot.check_pose(e._pose_at(wp.p, h))]
+    bad = [i for i, wp in enumerate(wps) if not e.robot.check_pose(e._pose_at(wp.p, h, wp.rv))]
     if bad:
         return ("bad", bad)
     return ("dry", e.dry_run(wps, offset=offset))
 
 
 JOBS: Dict[str, Callable] = {
-    "teach": lambda e, approx, pitch_mm, n: e.teach(approx, pitch_mm=pitch_mm, n=n),
-    "teach_one": lambda e, approx, pitch_mm, n, row_dir="+X", flip_cols=False:
-        e.teach_one(approx, pitch_mm=pitch_mm, n=n, row_dir=row_dir, flip_cols=flip_cols),
+    "teach": lambda e, approx, pitch_mm, n, probe=True, gap_m=0.0:
+        e.teach(approx, pitch_mm=pitch_mm, n=n, probe=probe, gap_m=gap_m),
+    "teach_one": lambda e, approx, pitch_mm, n, row_dir="+X", flip_cols=False, probe=True, gap_m=0.0:
+        e.teach_one(approx, pitch_mm=pitch_mm, n=n, row_dir=row_dir, flip_cols=flip_cols, probe=probe, gap_m=gap_m),
     "jog": lambda e, delta, v, frame="base": e.jog(delta, v=v, frame=frame),
+    "jog_rotate": lambda e, axis, deg, v=0.02, frame="base": e.jog_rotate(axis, deg, v=v, frame=frame),
+    "jog_wrist": lambda e, deg, v=0.1: e.jog_wrist(deg, v=v),
     "align": lambda e, mode, v=0.02: e.align(mode, v=v),
     "move_to": lambda e, pose, v=0.01, lift=0.003: e.move_to(pose, v=v, lift=lift),
+    "press": lambda e, axis="normal", **kw: (e.press_down if axis == "base" else e.press_normal)(**kw),
     "check": lambda e, wps, protocol=None: _bad_indices(wps, e.check_reachable(wps, protocol)),
     "run": _job_run,
     "dry": _job_dry,
     "recover": lambda e, dist=0.002: e.recover_and_retract(dist=dist),
+    "reconnect": lambda e: e.reconnect_robot(),
     "scan_boundary": lambda e, step=0.06: e.scan_boundary(step=step),
 }
 
@@ -133,7 +151,12 @@ class _Server:
         press = r.sensor.press_sign
         self.mock = getattr(r, "pad", None) is not None
 
+        self.ft6 = [0.0] * 6               # GUI에 보이는 마지막 F/T (바이어스 전환 중 원래 값은 빼고)
+
         def on_ft(t, ft, ov):              # RFT 수신 스레드: deque에 넣기만
+            if r.safety.is_zeroing:        # 바이어스 전환 중: 원래 값(툴 무게 · 예압, 수십 N)이 그래프에 튀지 않게
+                return
+            self.ft6 = list(ft)
             self._n += 1
             if self._n % 5 == 0:
                 self.ft.append((t, press * ft[2]))
@@ -157,6 +180,7 @@ class _Server:
             "motion": asdict(r.exp.motion), "tcp": r.robot.tcp_offset,
             "ur_model": (cfg.get("ur") or {}).get("model", "UR5e"),
             "limits": asdict(r.safety.lim), "watch_idle": r.safety.always_on, "log": r.logger.status(),
+            "cap": cap_status(r),
         }))
         threading.Thread(target=self._telemetry, name="rig-telemetry", daemon=True).start()
 
@@ -203,8 +227,8 @@ class _Server:
                 except Exception:
                     robot_st = {}
             k += 1
-            extra = {"q": q, "ft6": list(r.sensor.latest), "rx_age": r.sensor.latest_age(), "robot": robot_st,
-                     "overload": r.sensor.last_overload}
+            extra = {"q": q, "ft6": list(self.ft6),"rx_age": r.sensor.latest_age(), "robot": robot_st,
+                     "overload": r.sensor.last_overload, "cap": cap_status(r)}
             msg = ("tel", time.perf_counter(), ft, cap, pose, r.exp.state, r.safety.estop.is_set(),
                    r.logger.status(), extra)
             try:
@@ -251,12 +275,15 @@ class _Server:
             root = kw.get("root") or None
             if root:
                 pathlib.Path(root).mkdir(parents=True, exist_ok=True)   # 못 만들면 오류로 GUI에 알린다
-            r.logger.start_recording(root=root, name=kw.get("name"))
+            r.logger.start_recording(root=root, name=kw.get("name"), rate_hz=kw.get("rate_hz"))
             return r.logger.status()
         if name == "log_stop":
             d = r.logger.stop_recording(on_synced=lambda st: self.out.put(("log_synced", st)))
             return {"dir": str(d) if d else "", **r.logger.status()}
         if name == "log_status":
+            return r.logger.status()
+        if name == "set_log_rate":
+            r.logger.set_rate_hz(kw["rate_hz"])
             return r.logger.status()
         if name == "trace_start":
             return r.logger.start_trace()
@@ -266,6 +293,30 @@ class _Server:
             return r.logger.update_meta(**kw)
         if name == "ping":
             return time.perf_counter()
+        if name == "cap_status":
+            return cap_status(r)
+        if name == "cap_set":                    # 보드(bus) · 탁셀 방향. 기록 중에는 cap.csv 열의 뜻이 바뀌므로 막는다
+            if r.cap is None or not hasattr(r.cap, "set_options"):
+                raise RuntimeError("The simulated sensor has a fixed taxel layout")
+            if r.logger.recording:
+                raise RuntimeError("Stop CSV logging first: the taxel order in cap.csv would change in the middle of the file")
+            st = r.cap.set_options(**kw)
+            r.logger.event("CAP_SET", **{k: v for k, v in kw.items() if v is not None})
+            return st
+        if name == "cap_connect":                # 수 초 걸리므로 따로 (이 스레드는 STOP도 받는다)
+            if not hasattr(r.cap, "connect"):
+                raise RuntimeError("The simulated sensor is always connected")
+            if getattr(self, "_cap_connecting", False):
+                return "busy"
+            self._cap_connecting = True
+
+            def work():
+                try:
+                    r.connect_cap()
+                finally:
+                    self._cap_connecting = False
+            threading.Thread(target=work, name="cap-connect", daemon=True).start()
+            return "started"
         if not self.mock:
             raise RuntimeError(f"'{name}' is only available with simulated devices")
         if name == "approx_poses":
@@ -331,7 +382,8 @@ class _Server:
                 if job is None:
                     self.out.put(("reply", rid, False, f"Unknown command: {name}"))
                     continue
-                fut = self.rig.exp.submit(lambda e, job=job, kw=kw: job(e, **kw))
+                fut = self.rig.exp.submit(lambda e, job=job, kw=kw: job(e, **kw),
+                                          prepare_robot=name not in ("reconnect", "recover"))
                 fut.add_done_callback(lambda f, rid=rid: self.out.put(
                     ("reply", rid, False, f"{type(f.exception()).__name__}: {f.exception()}") if f.exception()
                     else ("reply", rid, True, f.result())))
@@ -405,7 +457,7 @@ class RigProxy:
         self.estop = False
         self.done: list = []
         self.ft = collections.deque(maxlen=4000)     # (t, 누르는 힘) 200 Hz
-        self.cap = collections.deque(maxlen=300)     # (t, 16채널)
+        self.cap = collections.deque(maxlen=2400)    # (t, 16채널). 실제 센서 약 120 fps × 10 s 그래프 + 여유
         self.pose = None
         self.extra: dict = {}                        # 관절 값, 마지막 F/T 6축, 제어기 상태 (telemetry)
         self.t_now = 0.0

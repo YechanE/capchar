@@ -21,19 +21,27 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog,
-                               QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+                               QDockWidget, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMainWindow, QMessageBox, QProgressBar, QScrollArea, QSizePolicy, QSpinBox,
                                QSplitter, QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from core.experiment import ABORTED, DONE, ERROR, ESTOP, IDLE, PAUSED, RUNNING, TEACHING, Protocol
-from core.frames import ROW_DIRS, tool_angles
-from core.path_planner import (PathSpec, base_to_grid, load_path_csv, order_preset, parse_order,
-                               save_path_csv)
+from core.experiment import ABORTED, DONE, ERROR, ESTOP, IDLE, PAUSED, RUNNING, TEACHING, Experiment, Protocol
+from core.frames import ROW_DIRS, grid_map, normal_rotvec, teach_mismatch, tool_angles
+from core.indenter import PRESETS as IND_PRESETS, Indenter, preset as indenter_preset
+from core.path_planner import (PathSpec, Waypoint, base_to_grid, fit_path, load_path_csv, order_preset,
+                               outside_points, parse_order, save_path_csv, sensor_bounds, taxel_uv)
+from core import teach_file
+from core.shape_file import load_shape
 from gui import theme
+from gui.indenter_editor import IndenterEditor
 from gui.path_editor import PathEditor
 from gui.robot_panel import RobotPanel
+from gui.sensor_window import SensorWindow
 from gui.theme import C
+
+APP_DIR = pathlib.Path(__file__).resolve().parent.parent
+SHAPE_DIR = APP_DIR / "assets" / "indenter_shapes"   # 함께 넣은 형상 파일
 
 STATE_TEXT = {IDLE: "Idle", TEACHING: "Teaching", RUNNING: "Running", PAUSED: "Paused", ESTOP: "E-STOP",
               DONE: "Done", ABORTED: "Aborted", ERROR: "Error"}
@@ -42,21 +50,44 @@ STATE_CHIP = {IDLE: "idle", TEACHING: "info", RUNNING: "info", PAUSED: "warn", E
 EVENT_SKIP = {"BIAS", "DESCEND", "PRESS", "RETRACT", "IDLE", "DRY"}   # 이벤트 창에 너무 자주 나오는 단계
 EVENT_COLOR = {"TRIP": C["danger"], "ESTOP": C["danger"], "ERROR": C["danger"], "WARN": C["warn"],
                "RUN_DONE": C["ok"], "DRY_RUN_DONE": C["ok"], "TEACH_DONE": C["ok"], "RECOVERED": C["ok"],
+               "MANUAL_PRESS_DONE": C["ok"],
                "TAXEL_DONE": C["text2"]}
 PRESETS = [("raster", "Raster"), ("snake", "Serpentine"), ("random", "Random")]
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, rig, pitch_mm: float = 6.0, n: int = 4, protocol: Optional[Protocol] = None,
+    def __init__(self, rig, pitch_mm: float = 5.5, n: int = 4, protocol: Optional[Protocol] = None,
                  dry_run_offset: float = 0.005, jog_speed: float = 0.005, draw_spacing_mm: float = 1.0,
-                 settings: Optional[QSettings] = None):
+                 settings: Optional[QSettings] = None, pad_mm: Optional[float] = None,
+                 indenter: Optional[dict] = None, bounds_mm=None, fit: Optional[dict] = None, bounds_gap_mm=None):
         """rig: core.rig_process.RigProxy (start()까지 끝난 것).
-        settings: 저장 폴더·이름을 기억할 곳 (기본: 사용자별 QSettings "CapChar"). 시험은 임시 ini를 넘긴다."""
+        settings: 저장 폴더·이름을 기억할 곳 (기본: 사용자별 QSettings "CapChar"). 시험은 임시 ini를 넘긴다.
+        pad_mm: 탁셀 한 변 [mm] (그림용). indenter: 처음 인덴터 형상 (Indenter.to_dict, config.yaml의 indenter).
+        bounds_mm: 센서 경계 A [lo, hi] 또는 [u0, u1, v0, v1] (기본: 탁셀 끝 = 감지 영역 외곽). fit: config.yaml의 fit_path.
+        bounds_gap_mm: 센서 경계 B (기본: A에서 탁셀 사이 빈 간격의 절반만큼 넓힘 = 점선 칸 외곽). Path 탭에서 고른다."""
         super().__init__()
         self.settings = settings if settings is not None else QSettings("CapChar", "CapChar")
         theme.apply(QApplication.instance())
         self.rig = rig
         self.pitch, self.n = float(pitch_mm), int(n)
+        self.pad_mm = pad_mm
+        pad = 4.0 if pad_mm is None else float(pad_mm)
+        a = list(bounds_mm) if bounds_mm is not None else [-pad / 2, (self.n - 1) * self.pitch + pad / 2]
+        gap = (self.pitch - pad) / 2
+        if bounds_gap_mm is not None:
+            b = list(bounds_gap_mm)
+        else:
+            u0, u1, v0, v1 = sensor_bounds(a)
+            b = [u0 - gap, u1 + gap, v0 - gap, v1 + gap]
+        self.bounds_options = {"taxel": a, "gap": b}    # A: 탁셀 끝 · B: 탁셀 + 바깥 빈 간격 절반
+        key = self.settings.value("bounds", "taxel")
+        self.bounds_key = key if key in self.bounds_options else "taxel"
+        fit = fit or {}
+        self.fit_step = float(fit.get("step_mm", 2.75))
+        self.fit_edge_min = float(fit.get("edge_min_mm", 0.5))
+        self.fit_info: Optional[dict] = None              # 마지막 Generate trajectory 결과 (meta.json에 기록)
+        self.auto_fit = False                             # 생성한 경로를 쓰는 중: 인덴터가 바뀌면 다시 생성
+        self.indenter = self._load_indenter(indenter)
         self.dry_offset, self.jog_speed = dry_run_offset, jog_speed
         self.mock = bool(rig.info.get("mock"))
         self.limits = dict(rig.info["limits"])
@@ -65,7 +96,9 @@ class MainWindow(QMainWindow):
         self.f_contact = float(rig.info["f_contact"])
         self.teach_points = None                        # 자동 프로빙으로 잰 P1, P2, P3
         self.T = None
+        self.G = None                                   # 기록한 세 점을 꼭 지나는 센서 좌표 (frames.grid_map)
         self.approx = [None, None, None]                # 조그로 맞춘 대략 자세
+        self.teach_approx = None                        # 티칭할 때 쓴 대략 자세 (P1, P4, P13). Go to의 '티칭 자세'
         self.spec: Optional[PathSpec] = None
         self.wps = None                                 # 마지막으로 실행에 넘긴 웨이포인트
         self.reps = 1
@@ -130,9 +163,17 @@ class MainWindow(QMainWindow):
         self.timer.timeout.connect(self._refresh)
         self.timer.start(33)
         self.set_spec(PathSpec.from_order(order_preset("snake", self.n), source="snake"))
+        self.set_indenter(self.indenter)                 # 이전 저장 형상도 고정 픽셀·블록 중점으로 저장
+        self.set_bounds(self.bounds_key)
         self._seg_preset[1].setChecked(True)
         self._on_state(rig.state)
         self._show_log(rig.log or {})
+        self._cur_taxel = None                           # 지금 재는 탁셀 (Taxels 창 테두리)
+        self.taxel_win = SensorWindow(self, self.settings, rig, self.mock, on_pick=lambda k: self.cb_chan.setCurrentIndex(k))
+        self.taxel_win.on_layout_change = lambda: setattr(self, "c0", None)
+        self.taxel_win.apply_saved(rig.info.get("cap") or {})
+        if self.sp_log_hz.value() != float((rig.log or {}).get("rate_hz", 0.0)):
+            self.apply_log_rate()
 
     # ── 머리 막대 ────────────────────────────────────────────────
     def _build_header(self) -> QWidget:
@@ -207,6 +248,17 @@ class MainWindow(QMainWindow):
         self.ed_log_name.setMinimumWidth(120)
         self.ed_log_name.setMaximumWidth(170)
         h.addWidget(self.ed_log_name, 1)
+        h.addWidget(theme.label("Rate", "kvKey"))
+        self.sp_log_hz = QDoubleSpinBox(decimals=1, minimum=0.0, maximum=1000.0, singleStep=10.0, suffix=" Hz")
+        self.sp_log_hz.setSpecialValueText("Full rate")
+        self.sp_log_hz.setMinimumWidth(100)
+        self.sp_log_hz.setToolTip("Maximum CSV samples per second for each stream (load cell, robot, capacitance "
+                                 "and trajectory). Sync CSV follows the saved load-cell samples. "
+                                 "0 = full input rate. Events are always saved. "
+                                 "Can change while logging; device sampling, control and safety keep their original rates.")
+        self.sp_log_hz.setValue(float(self.settings.value("log_rate_hz", (self.rig.log or {}).get("rate_hz", 0.0))))
+        self.sp_log_hz.editingFinished.connect(self.apply_log_rate)
+        h.addWidget(self.sp_log_hz)
         self.btn_log = theme.button("●  Start logging", "primary")
         self.btn_log.setMinimumWidth(130)
         self.btn_log.clicked.connect(self.toggle_logging)
@@ -264,6 +316,7 @@ class MainWindow(QMainWindow):
         tabs.addTab(self._scroll(self._tab_teach()), "Teach")
         tabs.addTab(self._scroll(self._tab_record()), "Points")
         tabs.addTab(self._scroll(self._tab_safety()), "Safety")
+        tabs.addTab(self._scroll(self._tab_indenter()), "Indenter")
         self.left_tabs = tabs
         lay.addWidget(tabs, 1)
         return w
@@ -279,6 +332,112 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(0, 10, 4, 4)
         lay.setSpacing(12)
         return w, lay
+
+    def _tab_indenter(self) -> QWidget:
+        w, lay = self._page()
+        self.lbl_ind = theme.chip("", "info")
+        c, v = theme.card("Indenter shape", self.lbl_ind)
+        v.addWidget(theme.label("Pixels are fixed at 2.75 × 2.75 mm. Start with four pixels in a 2×2 block "
+                                "(5.5 × 5.5 mm). Use Center block, then click a pixel or a grid point to set the TCP. "
+                                "The selected center follows the path. One taxel pitch = two pixels.",
+                                "hint", wrap=True))
+        seg, _, btns = theme.segmented([t for _, t in IND_PRESETS], exclusive=False)
+        for b, (key, _) in zip(btns, IND_PRESETS):
+            b.setCheckable(False)
+            b.setToolTip("Start from this shape")
+            b.clicked.connect(lambda _=False, k=key: self.set_indenter(indenter_preset(k)))
+        v.addWidget(seg)
+        seg, self.ind_mode_grp, (self.btn_ind_pins, self.btn_ind_center) = theme.segmented(["Pixels", "Center block"])
+        self.btn_ind_pins.setChecked(True)
+        self.btn_ind_pins.setToolTip("Click cells to add or remove pins")
+        self.btn_ind_center.setToolTip("Click inside a pixel to use its center, or click a grid intersection / edge "
+                                      "to use that grid point. The shape does not change.")
+        self.btn_ind_pins.clicked.connect(lambda: self.ind_editor.set_mode("pins"))
+        self.btn_ind_center.clicked.connect(lambda: self.ind_editor.set_mode("ref"))
+        v.addWidget(seg)
+        self.ind_editor = IndenterEditor(self.indenter)
+        self.ind_editor.setMinimumHeight(240)
+        self.ind_editor.changed.connect(self.set_indenter)
+        v.addWidget(self.ind_editor, 1)
+        h = QHBoxLayout()
+        h.addWidget(theme.label("Pixel: 2.75 × 2.75 mm (fixed)", "kvKey"))
+        self.btn_ind_start = theme.button("Reset 2×2", tip="Start with four 2.75 mm pixels and their shared center")
+        self.btn_ind_start.clicked.connect(lambda: self.set_indenter(indenter_preset("2x2")))
+        h.addWidget(self.btn_ind_start)
+        self.btn_ind_shape = theme.button("Import shape…", tip="Load an indenter outline file (.txt, indenter_shapes "
+                                          "format). Its origin (0, 0) becomes the TCP.")
+        self.btn_ind_shape.clicked.connect(lambda: self.import_shape())
+        h.addWidget(self.btn_ind_shape)
+        h.addStretch(1)
+        v.addLayout(h)
+        self.btn_ind_gen = theme.button("Generate trajectory", "primary",
+                                        tip="Make the path for this indenter now (same as the button in the Path card)")
+        self.btn_ind_gen.clicked.connect(lambda: self.fit_path())
+        v.addWidget(self.btn_ind_gen)
+        self.lbl_ind_detail = theme.label("", "hint", wrap=True)
+        v.addWidget(self.lbl_ind_detail)
+        v.addWidget(theme.label("Shown in the sensor-grid orientation (right = taxel 1 → 4, down = 1 → 13), as the "
+                                "indenter sits after 'Normal to sensor surface'. Set the robot TCP to the selected "
+                                "center on the contact plane (config.yaml ur.tcp / pendant).", "hint", wrap=True))
+        lay.addWidget(c)
+        lay.addStretch(1)
+        self._show_indenter()
+        return w
+
+    def _load_indenter(self, default: Optional[dict]) -> Indenter:
+        """마지막 형상 → 설정 → 2×2 시작 블록. 사용자가 선택한 중심을 유지한다."""
+        for src in (self.settings.value("indenter", None), default):
+            if not src:
+                continue
+            try:
+                return Indenter.from_dict(json.loads(src) if isinstance(src, str) else src).aligned_to_grid()
+            except (ValueError, KeyError, TypeError):
+                continue
+        return indenter_preset("2x2")
+
+    def set_indenter(self, ind: Indenter):
+        ind = ind.aligned_to_grid()
+        self.indenter = ind
+        if self.ind_editor.indenter() != ind:
+            self.ind_editor.set_indenter(ind)
+        self.editor.set_indenter(ind)
+        self.settings.setValue("indenter", json.dumps(ind.to_dict()))
+        self._show_indenter()
+        if self.auto_fit and not self.busy:              # 생성한 경로를 쓰는 중이면 새 인덴터로 바로 다시 생성
+            self.fit_path(quiet=True)
+        else:
+            self._mark_outside()
+
+    def import_shape(self, path: Optional[str] = None):
+        if not path:
+            start = self.settings.value("shape_dir", "")    # 처음에는 함께 넣은 형상 폴더에서 연다
+            if not start or not pathlib.Path(start).is_dir():
+                start = str(SHAPE_DIR)
+            path, _ = QFileDialog.getOpenFileName(self, "Import indenter shape", start, "Indenter shape (*.txt)")
+            if not path:
+                return
+        try:
+            shape = load_shape(path)
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, "Import indenter shape", str(e))
+            return
+        self.settings.setValue("shape_dir", str(pathlib.Path(path).parent))
+        self.set_indenter(Indenter.from_shape(shape))
+        if not self.auto_fit:                            # 형상을 불러오면 그 형상의 경로를 바로 만든다
+            self.fit_path()
+        self.statusBar().showMessage(f"Indenter shape: {shape.name} ({pathlib.Path(path).name})", 5000)
+
+    def _show_indenter(self):
+        ind = self.indenter
+        k = len(ind.pins)
+        if ind.is_shape:
+            theme.set_chip(self.lbl_ind, f"shape · {ind.name or 'outline'}", "info")
+        else:
+            theme.set_chip(self.lbl_ind, f"{k} pin{'s' if k != 1 else ''}", "info")
+        for b in (self.btn_ind_pins, self.btn_ind_center):   # 형상 파일 윤곽은 픽셀 편집 · 중점 선택을 쓰지 않음
+            b.setEnabled(not ind.is_shape)
+        self.lbl_ind.setToolTip(ind.label())
+        self.lbl_ind_detail.setText(ind.label())
 
     def _tab_move(self) -> QWidget:
         w, lay = self._page()
@@ -307,21 +466,43 @@ class MainWindow(QMainWindow):
         grid.setColumnMinimumWidth(3, 12)
         grid.setColumnStretch(5, 1)
         v.addLayout(grid)
+        v.addWidget(theme.label("Rotate about the indenter tip (position kept)", "hint", wrap=True))
+        rgrid = QGridLayout()
+        rgrid.setSpacing(6)
+        self.jog_rot_buttons = []
+        for axis in range(3):
+            for r, sign in ((0, 1), (1, -1)):
+                b = theme.button("")
+                b.setProperty("jog", "1")
+                b.setProperty("rot", (axis, sign))
+                b.clicked.connect(lambda _=False, a=axis, s=sign: self.jog_rotate(a, s))
+                rgrid.addWidget(b, r, axis)
+                self.jog_rot_buttons.append(b)
+        self.jog_rot_step = QComboBox()
+        self.jog_rot_step.addItems(["0.1°", "1°", "5°"])
+        self.jog_rot_step.setCurrentIndex(1)
+        self.jog_rot_step.setToolTip("Angle per click")
+        rgrid.addWidget(self.jog_rot_step, 0, 4, 2, 1)
+        rgrid.setColumnMinimumWidth(3, 12)
+        rgrid.setColumnStretch(5, 1)
+        v.addLayout(rgrid)
         self.lbl_jog_hint = theme.label("", "hint", wrap=True)
         v.addWidget(self.lbl_jog_hint)
         self._jog_labels()
         lay.addWidget(c)
 
         c, v = theme.card("Align tool")
-        v.addWidget(theme.label("Rotates the indenter about its tip. The TCP position does not change.", "hint", wrap=True))
-        self.btn_align_s = theme.button("Normal to sensor surface", "primary",
-                                        "Tool Z = −surface normal, tool X = taxel row (1 → 4). "
-                                        "Same orientation the measurement uses. Available after teaching.")
-        self.btn_align_s.clicked.connect(lambda: self.align("surface"))
+        v.addWidget(theme.label("Rotates the indenter about its tip (the TCP in config.yaml ur.tcp). The tip position "
+                                "does not change if the TCP matches the real tip.", "hint", wrap=True))
+        self.btn_align_n = theme.button("Normal to sensor", "primary",
+                                        "Tool Z = −sensor normal: the indenter face is parallel to the plane through "
+                                        "P1, P4 and P13. Only the tilt changes; yaw stays (turn it with ±J6). The same "
+                                        "orientation runs and Go use. Available after teaching.")
+        self.btn_align_n.clicked.connect(lambda: self.align("normal"))
         self.btn_align_b = theme.button("Vertical to robot base",
                                         tip="Tool Z = −base Z, yaw unchanged. For the first setup before teaching.")
         self.btn_align_b.clicked.connect(lambda: self.align("base"))
-        v.addWidget(self.btn_align_s)                   # 위아래로: 좁은 화면에서도 글이 잘리지 않게
+        v.addWidget(self.btn_align_n)                   # 위아래로: 좁은 화면에서도 글이 잘리지 않게
         v.addWidget(self.btn_align_b)
         g = QGridLayout()
         g.setVerticalSpacing(5)
@@ -336,17 +517,117 @@ class MainWindow(QMainWindow):
         v.addLayout(g)
         v.addWidget(theme.label("Refused while in contact. No rotation-angle limit: watch the cable on large turns.", "hint", wrap=True))
         lay.addWidget(c)
+
+        c, v = theme.card("Manual press")
+        seg, self.man_axis_grp, self._seg_man_axis = theme.segmented(["Sensor normal", "Base −Z"])
+        self._seg_man_axis[0].setToolTip("Straight down the taught sensor normal (−n); u · v stay as they are. Needs a "
+                                         "taught frame.")
+        self._seg_man_axis[1].setToolTip("Straight down in the robot base frame (−Z), whatever the indenter tilt: x · y "
+                                         "stay where the tip is. No frame needed: use it to try tilts on the same spot "
+                                         "before recording P1, P4, P13.")
+        self._seg_man_axis[1 if self.settings.value("manual_axis", "normal") == "base" else 0].setChecked(True)
+        self.man_axis_grp.idClicked.connect(self._apply_manual_mode)
+        v.addWidget(seg)
+        seg, self.man_mode_grp, self._seg_man_mode = theme.segmented(["To depth", "To force"])
+        self._seg_man_mode[0].setToolTip("Position control: go to the depth below the taught surface (the plane "
+                                         "through P1, P4, P13) and hold. Like a run with contact search off.")
+        self._seg_man_mode[1].setToolTip("Search for contact, then force control to the target and hold. Like a run "
+                                         "with contact search on (uses Ramp from the Protocol card).")
+        self._seg_man_mode[1 if self.settings.value("manual_mode", "depth") == "force" else 0].setChecked(True)
+        self.man_mode_grp.idClicked.connect(self._apply_manual_mode)
+        v.addWidget(seg)
+        g = QGridLayout()
+        g.setVerticalSpacing(6)
+
+        def spin(key, default, decimals, lo, hi, step, suffix, tip):
+            sp = QDoubleSpinBox(decimals=decimals, minimum=lo, maximum=hi, singleStep=step, suffix=suffix)
+            sp.setAlignment(Qt.AlignRight)
+            sp.setToolTip(tip)
+            sp.setValue(float(self.settings.value(key, default)))
+            sp.valueChanged.connect(lambda x: self.settings.setValue(key, x))
+            return sp
+        self.sp_man_depth = spin("manual_depth_mm", 0.3, 2, 0.0, 20.0, 0.05, " mm",
+                                 "Depth below the taught surface, along the normal. At most the indentation depth "
+                                 "limit (Safety tab).")
+        self.sp_man_force = spin("manual_force_N", 1.0, 2, 0.05, 100.0, 0.1, " N",
+                                 "Target press force. Must be below the stop limit (Safety tab).")
+        self.sp_man_speed = spin("manual_speed_mm_s", 0.25, 2, 0.05, Experiment.MAX_PRESS_SPEED * 1e3, 0.05, " mm/s",
+                                 "Speed below 1 mm above the surface (pressing, releasing, searching). Above that "
+                                 "it moves at 10 mm/s.")
+        self.sp_man_hold = spin("manual_hold_s", 2.0, 1, 0.0, 600.0, 0.5, " s", "How long to stay pressed")
+        self.sp_man_search = spin("manual_search_mm", 5.0, 1, 0.1, Experiment.MAX_PRESS_START * 1e3, 0.5, " mm",
+                                  "Base −Z: how far to go down looking for contact, from where the tip is now, at "
+                                  "Press speed. Nothing touched within it → stops with 'No contact'.")
+        self.lbl_man_target = theme.label("Depth below surface", "kvKey")
+        g.addWidget(self.lbl_man_target, 0, 0)
+        g.addWidget(self.sp_man_depth, 0, 1)                # 깊이 · 힘 중 고른 쪽만 보인다
+        g.addWidget(self.sp_man_force, 0, 1)
+        for r, (k, sp) in enumerate([("Press speed", self.sp_man_speed), ("Hold", self.sp_man_hold)], start=1):
+            g.addWidget(theme.label(k, "kvKey"), r, 0)
+            g.addWidget(sp, r, 1)
+        self.lbl_man_search = theme.label("Search up to", "kvKey")
+        g.addWidget(self.lbl_man_search, 3, 0)
+        g.addWidget(self.sp_man_search, 3, 1)
+        g.setColumnStretch(1, 1)
+        v.addLayout(g)
+        self.btn_press = theme.button("Press here", "primary", "Press at the current position along the sensor normal. "
+                                                               "STOP / Space stops at once.")
+        self.btn_press.clicked.connect(self.press_here)
+        v.addWidget(self.btn_press)
+        self.lbl_press = theme.label("", "hint", wrap=True)
+        v.addWidget(self.lbl_press)
+        h = QHBoxLayout()
+        h.addWidget(theme.label("Use contact as", "kvKey"))
+        self.btn_use_contact = []
+        for i in range(3):
+            b = theme.button(f"P{i + 1}", tip=f"Store the last Base −Z contact point (and the tool pose it was pressed with) as "
+                                              f"P{i + 1} on the Teach tab. With Surface height → Recorded, gap 0, "
+                                              "it is used as the surface point as it is.")
+            b.clicked.connect(lambda _=False, i=i: self.use_contact(i))
+            h.addWidget(b, 1)
+            self.btn_use_contact.append(b)
+        v.addLayout(h)
+        self.last_contact = None                         # 마지막 수동 누르기의 접촉 자세 (Use contact as P1–P3)
+        lay.addWidget(c)
+        self._apply_manual_mode()
         lay.addStretch(1)
         return w
 
     def _tab_teach(self) -> QWidget:
         w, lay = self._page()
+        c, v = theme.card("Surface height")
+        seg, self.teach_src_grp, self._seg_teach_src = theme.segmented(["Probe (touch)", "Recorded (no contact)"])
+        self._seg_teach_src[0].setToolTip("Go down slowly from each recorded point until the indenter touches the "
+                                          "sensor; that height is the surface.")
+        self._seg_teach_src[1].setToolTip("Do not move or touch: the recorded TCP height minus the gap below is the "
+                                          "surface. Place the tip carefully (e.g. just touching) before Record.")
+        probe = self.settings.value("teach_probe", True, type=bool)
+        self._seg_teach_src[0 if probe else 1].setChecked(True)
+        self.teach_src_grp.idClicked.connect(self._apply_teach_src)
+        v.addWidget(seg)
+        g = QGridLayout()
+        g.setVerticalSpacing(6)
+        self.sp_teach_gap = QDoubleSpinBox(decimals=2, minimum=0.0, maximum=20.0, singleStep=0.1, suffix=" mm")
+        self.sp_teach_gap.setAlignment(Qt.AlignRight)
+        self.sp_teach_gap.setToolTip("Recorded (no contact): how far the tip was above the sensor when you pressed "
+                                     "Record. 0 = the tip was touching the surface.")
+        self.sp_teach_gap.setValue(float(self.settings.value("teach_gap_mm", 0.0)))
+        self.sp_teach_gap.valueChanged.connect(lambda x: self.settings.setValue("teach_gap_mm", x))
+        g.addWidget(theme.label("Tip above surface at Record", "kvKey"), 0, 0)
+        g.addWidget(self.sp_teach_gap, 0, 1)
+        g.setColumnStretch(1, 1)
+        v.addLayout(g)
+        self.lbl_teach_src = theme.label("", "hint", wrap=True)
+        v.addWidget(self.lbl_teach_src)
+        lay.addWidget(c)
+
         c, v = theme.card("Teach points")
         v.addWidget(theme.label("Jog or hand-guide the indenter 2–3 mm above taxels 1, 4 and 13, record each, "
                                 "then run auto-probing.", "hint", wrap=True))
         g = QGridLayout()
         g.setVerticalSpacing(6)
         self.lbl_approx = []
+        self.btn_go_rec = []
         for i, tid in enumerate((1, self.n, self.n * (self.n - 1) + 1)):
             b = theme.button(f"Record P{i + 1}", tip=f"Store the current TCP pose as the rough position above taxel {tid}")
             b.clicked.connect(lambda _=False, i=i: self.record_approx(i))
@@ -356,8 +637,36 @@ class MainWindow(QMainWindow):
             lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             g.addWidget(lab, i, 2)
             self.lbl_approx.append(lab)
+            go = theme.button("Go", tip=f"After teaching: above taught taxel {tid} at 'Go height', in the run pose "
+                                        "(face parallel to the sensor, P1 yaw). Before teaching: exactly the recorded "
+                                        "pose. Lifts 5 mm, moves, then lowers.")
+            go.clicked.connect(lambda _=False, i=i: self.go_point(i))
+            g.addWidget(go, i, 3)
+            self.btn_go_rec.append(go)
+        self.sp_goto_h = QDoubleSpinBox(decimals=1, minimum=0.0, maximum=20.0, singleStep=0.5, suffix=" mm")
+        self.sp_goto_h.setAlignment(Qt.AlignRight)
+        self.sp_goto_h.setToolTip("Go after teaching: height above the taught surface, along the sensor normal. "
+                                  "0 = on the surface point (touches the sensor).")
+        self.sp_goto_h.setValue(float(self.settings.value("goto_height_mm", 2.0)))
+        self.sp_goto_h.valueChanged.connect(lambda x: self.settings.setValue("goto_height_mm", x))
+        g.addWidget(theme.label("Go height", "kvKey"), 3, 0)
+        g.addWidget(self.sp_goto_h, 3, 1, 1, 3)
         g.setColumnStretch(2, 1)
         v.addLayout(g)
+        h = QHBoxLayout()
+        self.btn_teach_edit = theme.button("Edit values…", tip="Type P1–P3 as the pendant shows them (Feature = Base): "
+                                                              "x y z mm, rx ry rz rad")
+        self.btn_teach_edit.clicked.connect(self.edit_teach_values)
+        self.btn_teach_load = theme.button("Load…", tip="Load P1–P3 from a saved teach_points file or from a run's "
+                                                       "meta.json")
+        self.btn_teach_load.clicked.connect(lambda: self.load_teach_values())
+        h.addWidget(self.btn_teach_edit, 1)
+        h.addWidget(self.btn_teach_load, 1)
+        v.addLayout(h)
+        self.lbl_teach_file = theme.label(f"Every change is saved to {self.teach_dir() / 'teach_points.json'} "
+                                          "(older versions in history/).", "hint", wrap=True)
+        v.addWidget(self.lbl_teach_file)
+        self._restore_approx()
         if self.mock:
             b = theme.button("Fill with simulated rough positions", "ghost")
             b.clicked.connect(self.mock_fill_approx)
@@ -387,6 +696,7 @@ class MainWindow(QMainWindow):
         v.addWidget(self.btn_teach_one)
         v.addWidget(theme.label("Check the result with Preview and Dry run +5 mm before pressing.", "hint", wrap=True))
         lay.addWidget(c)
+        self._apply_teach_src()
 
         self.chk_search = QCheckBox("On")
         self.chk_search.setToolTip("On: every taxel in a run searches for contact, then follows the force steps.\n"
@@ -412,7 +722,14 @@ class MainWindow(QMainWindow):
         self.sp_depth.setToolTip("Contact search off: how far below the taught surface every taxel is pressed. "
                                  "Must not be deeper than the indentation depth limit (Safety tab).")
         self.sp_depth.setValue(float(self.settings.value("press_depth_mm", self._pr0.press_depth * 1e3)))
-        for r, (k, sp) in enumerate([("Max descent", self.sp_search), ("Press depth", self.sp_depth)]):
+        self.sp_release_height = QDoubleSpinBox(decimals=2, minimum=0.0, maximum=20.0, singleStep=0.05, suffix=" mm")
+        self.sp_release_height.setAlignment(Qt.AlignRight)
+        self.sp_release_height.setToolTip("Contact search off: height above the taught surface after pressing, "
+                                          "held for 'Hold after release'. Measured along the sensor normal. "
+                                          "For example, 1 mm press depth + 2 mm release height = 3 mm upward travel.")
+        self.sp_release_height.setValue(float(self.settings.value("release_height_mm", self._pr0.release_height * 1e3)))
+        for r, (k, sp) in enumerate([("Max descent", self.sp_search), ("Press depth", self.sp_depth),
+                                     ("Release height", self.sp_release_height)]):
             g.addWidget(theme.label(k, "kvKey"), r, 0)
             g.addWidget(sp, r, 1)
         g.setColumnStretch(1, 1)
@@ -421,6 +738,7 @@ class MainWindow(QMainWindow):
         v.addWidget(self.lbl_search)
         self.chk_search.toggled.connect(self._apply_search_mode)
         self.sp_depth.valueChanged.connect(self._apply_search_mode)
+        self.sp_release_height.valueChanged.connect(self._apply_search_mode)
         lay.addWidget(c)
         if saved is not None:
             self.apply_search_depth()                    # 지난번 값을 장치 프로세스에도 넣는다
@@ -429,8 +747,11 @@ class MainWindow(QMainWindow):
         g = QGridLayout()
         g.setVerticalSpacing(5)
         self.lbl_tilt, self.lbl_pitch, self.lbl_angle = (theme.label("–", "kvVal") for _ in range(3))
+        self.lbl_normal = theme.label("–", "kvVal")
+        self.lbl_normal.setToolTip("Angle between the tool recorded at P1 and the normal of the plane through the "
+                                   "points: how far 'Normal to sensor' turns the indenter at P1")
         for r, (k, lab) in enumerate([("Sensor tilt θ", self.lbl_tilt), ("Pitch x / y", self.lbl_pitch),
-                                      ("Axis angle", self.lbl_angle)]):
+                                      ("Axis angle", self.lbl_angle), ("Tool at P1 vs normal", self.lbl_normal)]):
             g.addWidget(theme.label(k, "kvKey"), r, 0)
             lab.setAlignment(Qt.AlignRight)
             g.addWidget(lab, r, 1)
@@ -487,9 +808,9 @@ class MainWindow(QMainWindow):
 
         c, v = theme.card("Always recorded")
         v.addWidget(theme.label(
-            "robot.csv — every controller sample (500 Hz on UR5e): base pose, joints, and after teaching the "
+            "robot.csv — at the CSV logging Rate (up to 500 Hz on UR5e): base pose, joints, and after teaching the "
             "sensor-frame position and tilt.\n"
-            "sync.csv — written when the session closes: one row per load-cell sample (1 kHz) with the robot "
+            "sync.csv — written when the session closes: one row per saved load-cell sample with the robot "
             "pose interpolated at that exact time.", "hint", wrap=True))
         lay.addWidget(c)
         lay.addStretch(1)
@@ -566,7 +887,7 @@ class MainWindow(QMainWindow):
         h.addWidget(seg)
         h.addStretch(1)
         seg2, self.mode_group, (self.btn_click, self.btn_draw) = theme.segmented(["Click", "Draw"])
-        self.btn_click.setToolTip("Click taxels in the order to measure")
+        self.btn_click.setToolTip("Click a 2.75 mm grid point to add it; click a selected point again to remove it")
         self.btn_draw.setToolTip("Drag to draw a path; it is resampled at the spacing below")
         self.btn_click.clicked.connect(lambda: self.set_mode("click"))
         self.btn_draw.clicked.connect(lambda: self.set_mode("draw"))
@@ -574,7 +895,9 @@ class MainWindow(QMainWindow):
         v.addLayout(h)
         h = QHBoxLayout()
         self.ed_order = QLineEdit()
-        self.ed_order.setPlaceholderText("Order, e.g. 1-4, 8-5, 9-12, 16-13")
+        self.ed_order.setPlaceholderText("Grid order, e.g. 1-5, 12, 21-25")
+        self.ed_order.setToolTip("Grid #1 is the top-left point. Numbers run right, then down. "
+                                 "Enter numbers, commas and ranges; for example 1-5, 12, 21-25.")
         self.ed_order.returnPressed.connect(self.apply_text)
         b = theme.button("Apply")
         b.clicked.connect(self.apply_text)
@@ -582,11 +905,18 @@ class MainWindow(QMainWindow):
         h.addWidget(b)
         v.addLayout(h)
 
-        self.editor = PathEditor(self.pitch, self.n)
-        self.editor.taxelClicked.connect(self.click_taxel)
+        self.editor = PathEditor(self.pitch, self.n, pad_mm=self.pad_mm)
+        self.editor.set_indenter(self.indenter)
+        self.editor.pointClicked.connect(self.click_point)
         self.editor.strokeFinished.connect(self.stroke)
         self.editor.previewStep.connect(self._on_preview_step)
         v.addWidget(self.editor, 1)
+        gap = self.editor.pitch - self.editor.pad
+        v.addWidget(theme.label(f"{self.n}×{self.n} taxels · {self.editor.pad:g}×{self.editor.pad:g} mm · "
+                                f"gap {gap:g} mm · pitch {self.pitch:g} mm. Origin: taxel 1 center (0, 0). "
+                                f"Click grid: 2.75 mm · #1–{len(self.editor.click_grid_axis()) ** 2}, "
+                                "top-left → right → next row. Click again to remove. T = taxel; blue = visit order.",
+                                "hint", wrap=True))
         dot = lambda col, txt: f'<span style="color:{col}; font-size:11pt;">●</span>&nbsp;{txt}'
         legend = QLabel("&nbsp;&nbsp;&nbsp;".join([dot(C["accent"], "planned"), dot(C["warn_fill"], "current"),
                                                     dot(C["ok"], "done"), dot(C["danger"], "unreachable"),
@@ -619,6 +949,27 @@ class MainWindow(QMainWindow):
         h.addWidget(self.btn_preview, 1)
         h.addWidget(self.btn_check, 1)
         v.addLayout(h)
+        h = QHBoxLayout()
+        h.addWidget(theme.label("Sensor boundary", "kvKey"))
+        wa, wb = (sensor_bounds(x)[1] - sensor_bounds(x)[0] for x in (self.bounds_options["taxel"], self.bounds_options["gap"]))
+        seg, self.bounds_grp, (self.btn_bounds_taxel, self.btn_bounds_gap) = theme.segmented(
+            [f"A · taxel edge {wa:g} mm", f"B · taxel + gap {wb:g} mm"])
+        self.btn_bounds_taxel.setToolTip("The whole indenter stays on the taxels' outer edges")
+        self.btn_bounds_gap.setToolTip("The indenter may reach half the taxel gap beyond the outer taxels "
+                                       "(the dashed cells)")
+        self.btn_bounds_taxel.clicked.connect(lambda: self.set_bounds("taxel"))
+        self.btn_bounds_gap.clicked.connect(lambda: self.set_bounds("gap"))
+        h.addWidget(seg)
+        h.addStretch(1)
+        v.addLayout(h)
+        self.btn_fit = theme.button(f"Generate trajectory  {self.fit_step:g} mm",
+                                    tip="Fill the sensor area with the current indenter: every point keeps the whole "
+                                        "indenter inside the sensor bounds. Points are spaced at the fit step; only the "
+                                        "last step of a row or column is shorter so the path reaches the edge.")
+        self.btn_fit.clicked.connect(self.fit_path)
+        v.addWidget(self.btn_fit)
+        self.lbl_fit = theme.label("", "hint", wrap=True)   # 가운데 열이 좁아도 잘리지 않게 버튼 아래 줄
+        v.addWidget(self.lbl_fit)
         lay.addWidget(c, 1)
 
         self.chip_press = theme.chip()                   # 접촉 탐색 켬 · 끔 (높이를 늘리지 않게 머리 줄에)
@@ -658,12 +1009,22 @@ class MainWindow(QMainWindow):
         self.sp_repeat = QSpinBox(minimum=1, maximum=100)
         self.sp_repeat.setValue(pr.repeats)
         self.sp_repeat.setSuffix(" ×")
+        self.sp_speed = QDoubleSpinBox(decimals=2, minimum=0.05, maximum=Experiment.MAX_PRESS_SPEED * 1e3,
+                                       singleStep=0.1, suffix=" mm/s")
+        self.sp_speed.setToolTip("How fast each taxel is pressed. Contact search on: the slow descent from 1 mm "
+                                 "above the surface until contact (the force steps then follow Ramp). Off: the move "
+                                 "down to Press depth and back up to Release height. Faster means the indenter "
+                                 "goes a little deeper before contact is detected or a stop takes effect.")
+        v0 = (self.rig.info.get("motion") or {}).get("v_probe", 0.001) if pr.press_speed is None else pr.press_speed
+        self.sp_speed.setValue(float(self.settings.value("press_speed_mm_s", v0 * 1e3)))
+        self.sp_speed.valueChanged.connect(lambda x: self.settings.setValue("press_speed_mm_s", x))
         for r, (k, sp) in enumerate([("Hold per step", self.sp_hold), ("Ramp", self.sp_ramp),
-                                     ("Hold after release", self.sp_release), ("Repeats", self.sp_repeat)]):
+                                     ("Press speed", self.sp_speed), ("Hold after release", self.sp_release),
+                                     ("Repeats", self.sp_repeat)]):
             sp.setAlignment(Qt.AlignRight)
             g.addWidget(theme.label(k, "kvKey"), r, 0)
             g.addWidget(sp, r, 1)
-        g.setRowStretch(4, 1)
+        g.setRowStretch(5, 1)
         top.addLayout(g, 1)
         v.addLayout(top)
         self.tbl.setToolTip("Target forces in order. Add a step down (e.g. 0.5, 1, 2, 1, 0.5) to measure hysteresis.")
@@ -680,7 +1041,16 @@ class MainWindow(QMainWindow):
         self.cb_chan = QComboBox()
         self.cb_chan.addItem("Cap: follow current taxel")
         self.cb_chan.addItems([f"Cap: channel {i}" for i in range(1, self.n * self.n + 1)])
-        c, v = theme.card("Signals · last 10 s", self.cb_chan)
+        head = QWidget()
+        hh = QHBoxLayout(head)
+        hh.setContentsMargins(0, 0, 0, 0)
+        hh.setSpacing(6)
+        self.btn_taxels = theme.button("Taxels ↗", "ghost", "Show the tactile sensor's 16 taxels in a separate window "
+                                                          "(move and resize it anywhere)")
+        self.btn_taxels.clicked.connect(self.show_taxels)
+        hh.addWidget(self.btn_taxels)
+        hh.addWidget(self.cb_chan)
+        c, v = theme.card("Signals · last 10 s", head)
         self.plot_f = pg.PlotWidget()
         theme.plot_style(self.plot_f, "press force", "N")
         self.curve_f = self.plot_f.plot(pen=pg.mkPen(C["series_force"], width=2))
@@ -714,6 +1084,9 @@ class MainWindow(QMainWindow):
         v.addWidget(self.bar_run)
         h = QHBoxLayout()
         h.setSpacing(6)
+        self.btn_reconnect = theme.button("Reconnect", tip="After Local operation: switch the pendant to Remote, "
+                                         "then reconnect. This restores communication without moving the robot.")
+        self.btn_reconnect.clicked.connect(lambda: self.submit("reconnect"))
         self.btn_start = theme.button("▶  Start", "primary")
         self.btn_start.setMinimumHeight(34)
         self.btn_start.clicked.connect(lambda: self.start_run(resume=False))
@@ -735,6 +1108,7 @@ class MainWindow(QMainWindow):
         self.btn_recover.clicked.connect(self.recover)
         self.btn_resume = theme.button("Resume run", tip="Continue the stopped run from the interrupted taxel")
         self.btn_resume.clicked.connect(lambda: self.start_run(resume=True))
+        h.addWidget(self.btn_reconnect, 1)
         h.addWidget(self.btn_recover, 1)
         h.addWidget(self.btn_resume, 1)
         v.addLayout(h)
@@ -753,6 +1127,8 @@ class MainWindow(QMainWindow):
     # ── 경로 ────────────────────────────────────────────────────
     def set_spec(self, spec: Optional[PathSpec]):
         self.spec = spec
+        self.fit_info = None
+        self.auto_fit = spec is not None and spec.source == "fit"   # 손으로 만든 경로는 자동으로 바꾸지 않음
         self.editor.set_spec(spec)
         if spec is None or not len(spec):
             theme.set_chip(self.lbl_path, "no path", "idle")
@@ -761,7 +1137,57 @@ class MainWindow(QMainWindow):
         else:
             seg = np.linalg.norm(np.diff(spec.uv_mm, axis=0), axis=1).sum() if len(spec) > 1 else 0.0
             theme.set_chip(self.lbl_path, f"{len(spec)} points · {spec.source} · {seg:.1f} mm", "info")
+        self._mark_outside()
         self._update_buttons()
+
+    def fit_path(self, quiet: bool = False):
+        """Generate trajectory: 현재 인덴터가 센서 경계 안에 머무는 꽉 찬 지그재그 경로 (core.path_planner.fit_path).
+        quiet: 인덴터가 바뀌어 자동으로 다시 만들 때. 실패하면 창 대신 결과 줄에 이유를 적고 자동 모드를 유지한다."""
+        try:
+            res = fit_path(self.indenter, self.bounds, self.fit_step, self.fit_edge_min)
+        except ValueError as e:
+            if quiet:
+                self.fit_info = None
+                self._mark_outside()
+                self.lbl_fit.setText(f"No trajectory: {e}")
+            else:
+                QMessageBox.warning(self, "Generate trajectory", str(e))
+            return
+        self.set_mode("click", uncheck=True)
+        self._clear_preset()
+        self.ed_order.setText("")
+        self.set_spec(res.spec)
+        self.fit_info = res.to_dict()
+        self.lbl_fit.setText(f"{len(res.spec)} points · {res.coverage_pct:.0f} % of the sensor area pressed · "
+                             f"shortest step {res.shortest_mm:.2f} mm")
+
+    @property
+    def bounds(self):
+        """지금 고른 센서 경계 (Generate trajectory · 경계 밖 표시 · meta.json)."""
+        return self.bounds_options[self.bounds_key]
+
+    def set_bounds(self, key: str):
+        """센서 경계 A(\"taxel\") 또는 B(\"gap\"). 생성한 경로를 쓰는 중이면 새 경계로 바로 다시 생성."""
+        self.bounds_key = key
+        self.settings.setValue("bounds", key)
+        (self.btn_bounds_taxel if key == "taxel" else self.btn_bounds_gap).setChecked(True)
+        self.editor.set_bounds(self.bounds)
+        if self.auto_fit and not self.busy:
+            self.fit_path(quiet=True)
+        else:
+            self._mark_outside()
+
+    def _mark_outside(self):
+        """인덴터 일부가 센서 경계 밖으로 나가는 경로 점을 빨간 발자국으로 표시 (실행은 막지 않음)."""
+        if not hasattr(self, "lbl_fit"):
+            return
+        pts = self.spec.preview_uv(self.pitch, self.n) if self.spec is not None and len(self.spec) else []
+        bad = outside_points(self.indenter, pts, self.bounds) if len(pts) else []
+        self.editor.set_outside(bad)
+        if bad:
+            self.lbl_fit.setText(f"{len(bad)} of {len(pts)} points put the indenter outside the sensor area (red).")
+        elif self.fit_info is None:
+            self.lbl_fit.setText("")
 
     def preset(self, key: str):
         self.set_mode("click", uncheck=True)
@@ -784,28 +1210,40 @@ class MainWindow(QMainWindow):
             self._clear_preset()
             (self.btn_click if mode == "click" else self.btn_draw).setChecked(True)
         self.editor.set_mode(mode)
-        if mode == "click" and not uncheck and (self.spec is None or self.spec.source != "click"):
-            self.set_spec(PathSpec.from_order([], source="click"))
+        if mode == "click" and not uncheck:
+            points = self.spec.preview_uv(self.pitch, self.n) if self.spec is not None else []
+            self.set_spec(PathSpec.from_points(points, source="click"))
 
     def click_taxel(self, tid: int):
-        prev = self.spec.order if self.spec is not None and self.spec.source == "click" else []
-        self.set_spec(PathSpec.from_order(prev + [tid], source="click"))
+        self.click_point(taxel_uv(tid, self.pitch, self.n).tolist())
+
+    def click_point(self, uv):
+        prev = self.spec.preview_uv(self.pitch, self.n).tolist() if self.spec is not None else []
+        point = list(uv)
+        points = [p for p in prev if p != point] if point in prev else prev + [point]
+        self._clear_preset()
+        self.btn_click.setChecked(True)
+        self.editor.set_mode("click")
+        self.set_spec(PathSpec.from_points(points, source="click"))
+        numbers = [self.editor.grid_point_number(p) for p in points]
+        self.ed_order.setText(", ".join(map(str, numbers)) if all(number is not None for number in numbers) else "")
 
     def stroke(self, pts):
         self.set_spec(PathSpec.from_stroke(pts, self.sp_spacing.value()))
 
     def apply_text(self):
         try:
-            spec = PathSpec.from_order(parse_order(self.ed_order.text(), self.n), source="typed")
+            order = parse_order(self.ed_order.text(), len(self.editor.click_grid_axis()))
+            spec = PathSpec.from_points([self.editor.grid_point_uv(number) for number in order], source="typed")
         except ValueError as e:
-            QMessageBox.warning(self, "Path order", str(e))
+            QMessageBox.warning(self, "Grid path order", str(e).replace("Taxel", "Grid"))
             return
         self.set_mode("click", uncheck=True)
         self._clear_preset()
         self.set_spec(spec)
 
     def clear_path(self):
-        self.set_spec(PathSpec.from_order([], source="click") if self.btn_click.isChecked() else None)
+        self.set_spec(PathSpec.from_points([], source="click") if self.btn_click.isChecked() else None)
 
     def load_csv(self, path: Optional[str] = None):
         if not path:
@@ -851,7 +1289,9 @@ class MainWindow(QMainWindow):
         return f"taxel {wp_id}" if isinstance(wp_id, int) else str(wp_id)
 
     def waypoints(self):
-        return self.spec.waypoints(*self.teach_points, self.pitch, self.n)
+        wps = self.spec.waypoints(*self.teach_points, self.pitch, self.n)
+        rv = self.run_rotvec()
+        return [Waypoint(w.id, w.p, rv) for w in wps]
 
     # ── 프로토콜 ────────────────────────────────────────────────
     def _add_step(self, fval: float):
@@ -888,14 +1328,19 @@ class MainWindow(QMainWindow):
                              f"{self.limits['d_max'] * 1e3:.2f} mm. Raise the limit on the Safety tab first.")
         return Protocol(force_steps=tuple(steps), hold_s=self.sp_hold.value(), ramp_Nps=self.sp_ramp.value(),
                         release_hold_s=self.sp_release.value(), repeats=self.sp_repeat.value(),
-                        contact_search=search, press_depth=depth)
+                        contact_search=search, press_depth=depth,
+                        release_height=self.sp_release_height.value() * 1e-3,
+                        press_speed=self.sp_speed.value() * 1e-3)
 
     def _apply_search_mode(self, *_):
-        """Contact search 켬/끔 · 누르는 깊이를 저장하고, 쓰지 않는 칸을 끄고, 설명을 바꾼다."""
+        """Contact search 켬/끔 · 누르는 깊이 · 제하 높이를 저장하고, 쓰지 않는 칸을 끄고, 설명을 바꾼다."""
         on, mm = self.chk_search.isChecked(), self.sp_depth.value()
+        release_mm = self.sp_release_height.value()
         self.settings.setValue("contact_search", on)
         self.settings.setValue("press_depth_mm", mm)
+        self.settings.setValue("release_height_mm", release_mm)
         self.sp_depth.setEnabled(not on)
+        self.sp_release_height.setEnabled(not on)
         for w in (self.tbl, self.sp_ramp, *self._step_btns):
             w.setEnabled(on)
         if on:
@@ -904,7 +1349,8 @@ class MainWindow(QMainWindow):
                                     "(0 = no limit); auto-probing for teaching uses it too.")
         else:
             self.lbl_search.setText(f"Runs: each taxel goes straight down to {mm:.2f} mm below the taught surface, "
-                                    "holds for 'Hold per step', then rises: no contact search, no force control. "
+                                    f"holds for 'Hold per step', then rises to {release_mm:.2f} mm above the surface "
+                                    "for 'Hold after release': no contact search, no force control. "
                                     "The force limits still stop the robot. With one-point teaching the surface is "
                                     "assumed level, so a tilted sensor is pressed deeper on its high side. "
                                     "Auto-probing for teaching still searches for contact.")
@@ -917,7 +1363,8 @@ class MainWindow(QMainWindow):
             theme.set_chip(self.chip_press, f"no contact search · {mm:.2f} mm deep", "warn")
             self.chip_press.setToolTip(f"Contact search is off (Teach tab): each point is pressed {mm:.2f} mm below "
                                        "the taught surface and held for 'Hold per step'. Force steps and ramp are "
-                                       "not used.")
+                                       f"not used. It then rises to {release_mm:.2f} mm above the surface for "
+                                       "'Hold after release'.")
 
     # ── 안전 한계 ────────────────────────────────────────────────
     def apply_limits(self):
@@ -952,9 +1399,14 @@ class MainWindow(QMainWindow):
             d = b.property("dir")
             k = [i for i in range(3) if d[i]][0]
             b.setText(("+" if d[k] > 0 else "−") + names[k])
-        self.lbl_jog_hint.setText("u · v move parallel to the sensor surface (height kept); n moves along the "
-                                  "surface normal, + away from it." if sensor else
-                                  "Moves along the robot base axes. Hand-guide from the teach pendant.")
+        for b in self.jog_rot_buttons:
+            axis, sign = b.property("rot")
+            b.setText(("+" if sign > 0 else "−") + ("J6" if axis == 2 else "R" + names[axis]))
+        self.lbl_jog_hint.setText(("u · v move parallel to the sensor surface (height kept); n moves along the "
+                                   "surface normal, + away from it. Ru · Rv tilt about the sensor axes. " if sensor else
+                                   "Moves along the robot base axes; RX · RY tilt about them. ")
+                                  + "J6 turns only the last wrist joint (flange axis), so an off-axis tip swings "
+                                  "around it.")
         if hasattr(self, "btn_start"):
             self._update_buttons()
 
@@ -978,6 +1430,25 @@ class MainWindow(QMainWindow):
         else:
             self.start_logging()
 
+    def apply_log_rate(self):
+        if not self.sp_log_hz.isEnabled():
+            return
+        hz = self.sp_log_hz.value()
+        self.sp_log_hz.setEnabled(False)
+
+        def done(ok, st):
+            self.sp_log_hz.setEnabled(True)
+            if not ok:
+                self.sp_log_hz.setValue(float((self.rig.log or {}).get("rate_hz", 0.0)))
+                QMessageBox.warning(self, "CSV logging", f"Could not set logging rate: {st}")
+                return
+            self.settings.setValue("log_rate_hz", hz)
+            self.rig.log = st
+            self._show_log(st)
+            rate = f"{hz:g} Hz per stream" if hz else "full input rate"
+            self.statusBar().showMessage(f"CSV logging rate: {rate}", 5000)
+        self.rig.call("set_log_rate", cb=done, rate_hz=hz)
+
     def start_logging(self, then=None):
         root = self.ed_log_root.text().strip()
         if not root:
@@ -986,6 +1457,7 @@ class MainWindow(QMainWindow):
         name = self.ed_log_name.text().strip()
         self.settings.setValue("log_root", root)
         self.settings.setValue("log_name", name)
+        self.settings.setValue("log_rate_hz", self.sp_log_hz.value())
         self.btn_log.setEnabled(False)
         if then is not None:                           # 기록이 켜질 때까지 실행 버튼을 막는다 (두 번 눌림 방지)
             self.busy = "start logging"
@@ -1004,7 +1476,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Logging to {st['dir']}", 5000)
             if then:
                 then()
-        self.rig.call("log_start", cb=done, root=root, name=name)
+        self.rig.call("log_start", cb=done, root=root, name=name, rate_hz=self.sp_log_hz.value())
 
     def stop_logging(self):
         if self.rig.state in (RUNNING, PAUSED, TEACHING) and QMessageBox.question(
@@ -1087,7 +1559,7 @@ class MainWindow(QMainWindow):
         self.tbl_pts.setRowCount(len(self.points))
         for r, pt in enumerate(self.points):
             if self.T is not None:
-                a = tool_angles(pt["pose"], self.T)
+                a = tool_angles(pt["pose"], self.T, self.G)
                 xyz = (a.su_mm, a.sv_mm, a.sh_mm)
             else:
                 xyz = tuple(1e3 * x for x in pt["pose"][:3])
@@ -1158,7 +1630,12 @@ class MainWindow(QMainWindow):
         self.busy = ""
         if name in ("teach", "teach_one"):
             if not ok:
-                QMessageBox.critical(self, "Teaching failed", str(res))
+                msg = str(res)
+                if "No contact after" in msg:                # 티칭 프로빙도 Max descent만큼만 내려간다
+                    msg += (f"\n\nTeach probing starts at the recorded height and goes down at most Max descent "
+                            f"({self.sp_search.text()}, Contact search card). Set it to 0 (no limit) or more than "
+                            f"the gap above the sensor, or choose Surface height → Recorded (no contact).")
+                QMessageBox.critical(self, "Teaching failed", msg)
             else:
                 self._show_teach(res)
         elif name == "scan_boundary":
@@ -1201,13 +1678,34 @@ class MainWindow(QMainWindow):
                 QMessageBox.critical(self, "Recovery failed", str(res))
             else:
                 self.statusBar().showMessage("Recovered. Remove the cause, then press Resume run.", 8000)
-        elif name in ("jog", "move_to") and not ok:
+        elif name == "reconnect":
+            if not ok:
+                QMessageBox.warning(self, "Robot reconnect", str(res))
+            else:
+                message = ("Robot reconnected. Safety stop remains active: check the cause, then use Recover."
+                           if res.get("estop") else "Robot reconnected. No motion. Press Resume run when ready.")
+                self.statusBar().showMessage(message, 10000)
+        elif name in ("jog", "jog_rotate", "jog_wrist", "move_to") and not ok:
             QMessageBox.critical(self, "Move failed", str(res))
         elif name == "align":
             if not ok:
                 QMessageBox.warning(self, "Align tool", str(res))
             else:
                 self.statusBar().showMessage(f"Aligned — rotated {res['rotated_deg']:.3f}°", 5000)
+        elif name == "press":
+            if not ok:
+                msg = str(res)
+                if "No contact after" in msg and self._manual_base():
+                    msg += ("\n\nBase −Z searches down from where the tip is, at most 'Search up to'. Move closer or "
+                            "raise it.")
+                elif "No contact after" in msg:
+                    msg += (f"\n\nTo force searches from 1 mm above the surface (or from the tip, if lower) and goes "
+                            f"down at most Max descent ({self.sp_search.text()}, Teach tab → Contact search), and "
+                            f"never deeper than the indentation depth limit below the taught surface.")
+                self.lbl_press.setText(f"Press failed: {res}")
+                QMessageBox.warning(self, "Manual press", msg)
+            else:
+                self._show_press(res)
         self._update_buttons()
 
     # ── 버튼 동작 ────────────────────────────────────────────────
@@ -1219,25 +1717,127 @@ class MainWindow(QMainWindow):
             return
         self.submit("jog", delta=[step * x for x in d], v=self.jog_speed, frame=frame)
 
-    def _set_approx(self, i: int, pose):
-        self.approx[i] = list(pose)
+    def jog_rotate(self, axis: int, sign: int):
+        deg = (0.1, 1.0, 5.0)[self.jog_rot_step.currentIndex()]
+        if axis == 2:                                    # Z는 마지막 관절(J6)만 돌린다
+            self.submit("jog_wrist", deg=sign * deg)
+            return
+        frame = "sensor" if self.jog_frame.currentIndex() == 1 else "base"
+        if frame == "sensor" and self.T is None:
+            QMessageBox.information(self, "Jog", "Sensor-frame jog needs a taught sensor frame.")
+            return
+        self.submit("jog_rotate", axis=axis, deg=sign * deg, frame=frame)
+
+    def _set_approx(self, i: int, pose, saved: bool = False):
+        """P1 · P2 · P3 (i = 0, 1, 2) 표시를 바꾼다. pose가 None이면 비운다. 저장은 _store_approx."""
+        if pose is None:
+            self.approx[i] = None
+            self.lbl_approx[i].setObjectName("hint")
+            theme.restyle(self.lbl_approx[i])
+            self.lbl_approx[i].setText("not recorded")
+            self.lbl_approx[i].setToolTip("")
+            return
+        self.approx[i] = [float(x) for x in pose]
         self.lbl_approx[i].setObjectName("kvVal")
         theme.restyle(self.lbl_approx[i])
-        self.lbl_approx[i].setText("{:.2f}  {:.2f}  {:.2f}".format(*(1e3 * np.array(pose[:3]))))
+        self.lbl_approx[i].setText("{:.2f}  {:.2f}  {:.2f}".format(*(1e3 * np.array(pose[:3])))
+                                   + ("  (saved)" if saved else ""))
+        self.lbl_approx[i].setToolTip("TCP pose: x y z {:.4f} {:.4f} {:.4f} mm, rx ry rz {:.5f} {:.5f} {:.5f} rad"
+                                      .format(*teach_file.mm_from_m(self.approx[i]))
+                                      + (" (kept from the last session)" if saved else ""))
+
+    def teach_dir(self) -> pathlib.Path:
+        """P1–P3 자동 저장 폴더: 설정 파일(settings.ini) 옆 teach_points/ (사용자 공통 설정이면 앱 폴더)."""
+        if self.settings.format() == QSettings.IniFormat and self.settings.fileName():
+            return pathlib.Path(self.settings.fileName()).resolve().parent / "teach_points"
+        return APP_DIR / "teach_points"
+
+    def _store_approx(self):
+        """P1–P3을 설정(다시 켜도 남게)과 파일(teach_points.json + history/)에 바로 저장한다."""
+        self.settings.setValue("teach_approx", json.dumps(self.approx))
+        if all(a is None for a in self.approx):
+            return
+        try:
+            path = teach_file.save(self.teach_dir(), self.approx, tcp=self.rig.info.get("tcp"))
+            self.lbl_teach_file.setText(f"Saved {time.strftime('%H:%M:%S')} to {path} (older versions in history/).")
+        except OSError as e:
+            self.lbl_teach_file.setText(f"Could not save the teach points: {e}")
+
+    def _taxel_ids(self):
+        return (1, self.n, self.n * (self.n - 1) + 1)
+
+    def _apply_teach_values(self, poses):
+        for i, pose in enumerate(poses):
+            self._set_approx(i, pose)
+        self._store_approx()
+        self._update_buttons()
+
+    def edit_teach_values(self):
+        dlg = TeachPointsDialog(self, self.approx, self._taxel_ids(), self.rig.pose)
+        if dlg.exec() == QDialog.Accepted:
+            self._apply_teach_values(dlg.poses)
+            self.statusBar().showMessage("Teach points updated from typed values", 5000)
+
+    def load_teach_values(self, path: Optional[str] = None):
+        if not path:
+            d = self.teach_dir()
+            path, _ = QFileDialog.getOpenFileName(self, "Load teach points", str(d if d.is_dir() else APP_DIR),
+                                                  "Teach points (*.json)")
+            if not path:
+                return
+        try:
+            poses = teach_file.load(path)
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, "Load teach points", str(e))
+            return
+        self._apply_teach_values(poses)
+        self.statusBar().showMessage(f"Teach points loaded from {pathlib.Path(path).name}", 5000)
+
+    def _restore_approx(self):
+        try:
+            saved = json.loads(self.settings.value("teach_approx", "") or "null")
+        except (TypeError, ValueError):
+            return
+        if not isinstance(saved, list) or len(saved) != len(self.approx):
+            return
+        for i, pose in enumerate(saved):
+            if isinstance(pose, list) and len(pose) == 6:
+                self._set_approx(i, pose, saved=True)
+        if any(a is not None for a in self.approx) and not (self.teach_dir() / "teach_points.json").exists():
+            self._store_approx()                         # 파일 저장 전에 기록한 점도 파일로 남긴다
 
     def record_approx(self, i: int):
         if self.rig.pose is None:
             return
         self._set_approx(i, self.rig.pose)
+        self._store_approx()
         self._update_buttons()
 
     def mock_fill_approx(self):
-        for i, pose in enumerate(self.rig.call_sync("approx_poses", xy_err_m=0.0001, height_m=0.002, seed=3)):
-            self._set_approx(i, pose)
-        self._update_buttons()
+        self._apply_teach_values(self.rig.call_sync("approx_poses", xy_err_m=0.0001, height_m=0.002, seed=3))
+
+    def _teach_probe(self) -> bool:
+        return self.teach_src_grp.checkedId() != 1
+
+    def _teach_gap_m(self) -> float:
+        return 0.0 if self._teach_probe() else self.sp_teach_gap.value() * 1e-3
+
+    def _apply_teach_src(self, _=None):
+        probe = self._teach_probe()
+        self.settings.setValue("teach_probe", probe)
+        self.sp_teach_gap.setEnabled(not probe)
+        self.btn_teach.setText("Auto-probe and build frame" if probe else "Build frame from recorded points")
+        self.btn_teach_one.setText("Probe P1 and build frame" if probe else "Build frame from P1 (no contact)")
+        self.lbl_teach_src.setText(
+            "Each recorded point is probed down to contact (Max descent in Contact search limits how far)." if probe
+            else "No motion, no contact: the surface is the recorded TCP height minus the gap above. Its accuracy "
+                 "is only as good as where you placed the tip; with contact search off, Press depth is measured "
+                 "from this height.")
 
     def teach(self):
-        self.submit("teach", approx=list(self.approx), pitch_mm=self.pitch, n=self.n)
+        if self.submit("teach", approx=list(self.approx), pitch_mm=self.pitch, n=self.n,
+                       probe=self._teach_probe(), gap_m=self._teach_gap_m()):
+            self._pending_approx = [list(a) for a in self.approx]
 
     def apply_search_depth(self):
         mm = self.sp_search.value()
@@ -1251,18 +1851,144 @@ class MainWindow(QMainWindow):
         self.submit("scan_boundary", step=0.06)
 
     def teach_one(self):
-        self.submit("teach_one", approx=list(self.approx[0]), pitch_mm=self.pitch, n=self.n,
-                    row_dir=self.cmb_row.currentText(), flip_cols=self.chk_flip.isChecked())
+        if self.submit("teach_one", approx=list(self.approx[0]), pitch_mm=self.pitch, n=self.n,
+                       row_dir=self.cmb_row.currentText(), flip_cols=self.chk_flip.isChecked(),
+                       probe=self._teach_probe(), gap_m=self._teach_gap_m()):
+            self._pending_approx = [list(self.approx[0])] * 3      # P4 · P13도 P1을 기록한 자세
+
+    def run_rotvec(self):
+        """측정 · 드라이런 · 도달 확인 · Go가 쓰는 툴 자세. 모든 점에서 같다: P1을 기록한 자세에서 기울기만 고쳐
+        툴 Z = −법선 (압자 면 ∥ P1 · P4 · P13 평면), 요는 P1 기록 그대로. 기록한 자세가 없으면 None
+        (실행 스레드가 좌표계를 받을 때의 자세에서 기울기만 고친 자세를 쓴다)."""
+        if not self.teach_approx or self.T is None:
+            return None
+        return normal_rotvec(self.teach_approx[0][3:6], self.T)
+
+    def _manual_base(self) -> bool:
+        return self.man_axis_grp.checkedId() == 1
+
+    def _apply_manual_mode(self, _=None):
+        """수동 누르기: 방향(센서 법선 · 베이스 −Z)과 방식(깊이 · 힘)에 맞게 칸을 보이고 설명을 바꾼다."""
+        tool, force = self._manual_base(), self.man_mode_grp.checkedId() == 1
+        self.settings.setValue("manual_axis", "base" if tool else "normal")
+        self.settings.setValue("manual_mode", "force" if force else "depth")
+        self.sp_man_depth.setVisible(not force)
+        self.sp_man_force.setVisible(force)
+        self.lbl_man_search.setVisible(tool)
+        self.sp_man_search.setVisible(tool)
+        self.lbl_man_target.setText("Target force" if force else "Depth past contact" if tool else "Depth below surface")
+        if tool:
+            txt = ("Straight down in the base frame (−Z) from where the tip is, whatever the tilt, no frame needed: "
+                   "searches for contact at Press speed up to 'Search up to', then "
+                   + ("holds the force with force control (Ramp from the Protocol card) and releases to 0 N"
+                      if force else "goes the depth further and holds there without force control")
+                   + ", and comes straight back up. Then 'Use contact as' stores the contact point.")
+        else:
+            txt = ("Along the taught sensor normal at the current u · v, face first made parallel to the sensor: "
+                   + ("searches for contact from 1 mm above the surface (or from the tip, if lower), holds the force "
+                      "with force control (Ramp from the Protocol card), releases to 0 N" if force else
+                      "goes to the depth below the taught surface (plane through P1, P4, P13) and holds there "
+                      "without force control")
+                   + ", then goes back up.")
+        self.lbl_press.setText(txt + " The force limits still stop the robot.")
+        if hasattr(self, "btn_start"):
+            self._update_buttons()
+
+    def press_here(self):
+        tool = self._manual_base()
+        if self.T is None and not tool:
+            QMessageBox.information(self, "Manual press", "Sensor normal needs a taught frame. Choose Base −Z to "
+                                                          "press straight down before teaching.")
+            return
+        kw = dict(axis="base" if tool else "normal", v=self.sp_man_speed.value() * 1e-3,
+                  hold_s=self.sp_man_hold.value())
+        if tool:
+            kw.update(search=self.sp_man_search.value() * 1e-3)
+        if self.man_mode_grp.checkedId() == 1:
+            f = self.sp_man_force.value()
+            if f >= self.f_stop:
+                QMessageBox.warning(self, "Manual press", f"Target force {f:.2f} N is at or above the stop "
+                                                          f"limit {self.f_stop:.2f} N (Safety tab).")
+                return
+            kw.update(force=f, ramp_Nps=self.sp_ramp.value())
+        else:
+            d = self.sp_man_depth.value() * 1e-3
+            if d > self.limits["d_max"] + 1e-9:
+                QMessageBox.warning(self, "Manual press",
+                                    f"Depth {d * 1e3:.2f} mm is deeper than the indentation depth limit "
+                                    f"{self.limits['d_max'] * 1e3:.2f} mm. Raise the limit on the Safety tab first.")
+                return
+            kw.update(depth=d)
+        self.submit("press", **kw)
+
+    def _show_press(self, res: dict):
+        if res.get("axis") == "base":
+            self.last_contact = res.get("contact_pose")
+            c = res["contact_pose"]
+            txt = (f"Straight down, tool {res['tilt_vertical_deg']:.2f}° from vertical: contact after "
+                   f"{res['contact_travel_mm']:.3f} mm at x y z {c[0] * 1e3:.2f} {c[1] * 1e3:.2f} {c[2] * 1e3:.2f} mm"
+                   + (f" (h {res['contact_h_mm']:.3f} mm)" if "contact_h_mm" in res else "")
+                   + f", held {res.get('past_contact_mm', float('nan')):.3f} mm past it")
+        else:
+            txt = (f"Pressed from h {res['h_start_mm']:.2f} mm to h {res.get('h_hold_mm', float('nan')):.3f} mm"
+                   + (f" (contact at h {res['contact_h_mm']:.3f} mm)" if "contact_h_mm" in res else ""))
+        if "f_mean" in res:
+            txt += f" · hold force mean {res['f_mean']:.2f} N, max {res['f_max']:.2f} N"
+        if res.get("rotated_deg", 0) > 0.01:
+            txt += f" · face levelled first ({res['rotated_deg']:.2f}°)"
+        self.lbl_press.setText(txt + ". Back at the start.")
+        self.statusBar().showMessage("Press done", 5000)
+        self._update_buttons()
+
+    def use_contact(self, i: int):
+        """마지막 베이스 −Z 누르기의 접촉 자세(접촉점 + 그때 툴 자세)를 P1 · P2 · P3 (i = 0, 1, 2)로 기록한다."""
+        if self.last_contact is None:
+            return
+        self._set_approx(i, self.last_contact)
+        self._store_approx()
+        self._update_buttons()
+        self.statusBar().showMessage(f"P{i + 1} = last contact point. Build the frame with Surface height → Recorded "
+                                     "(no contact), gap 0, to use it as the surface.", 8000)
+
+    def goto_taught_pose(self, i: int, height_mm: float = 2.0):
+        """티칭한 P1 · P4 · P13 (i = 0, 1, 2) 위 height_mm 자세. 측정이 그 점에서 쓰는 자세와 같다."""
+        if self.teach_points is None:
+            return None
+        p = np.asarray(self.teach_points[i], float)
+        rv = self.run_rotvec()
+        if rv is None:
+            rv = normal_rotvec(self.rig.pose[3:] if self.rig.pose is not None else (math.pi, 0.0, 0.0), self.T)
+        return [*map(float, p + height_mm * 1e-3 * self.T[:3, 2]), *map(float, rv)]
+
+    def go_point(self, i: int):
+        """Teach points 줄의 Go: 티칭한 뒤에는 그 탁셀 위 Go height(측정 자세), 그 전에는 기록한 자세 그대로."""
+        if self.teach_points is not None:
+            self.submit("move_to", pose=self.goto_taught_pose(i, self.sp_goto_h.value()), v=0.01, lift=0.005)
+        elif self.approx[i] is not None:
+            self.submit("move_to", pose=list(self.approx[i]), v=0.01, lift=0.005)
 
     def _show_teach(self, res):
         self.teach_points, self.T = res.points, res.T
+        self.G = res.G if getattr(res, "G", None) is not None else grid_map(*res.points, pitch_mm=self.pitch, n=self.n)
+        self.teach_approx = getattr(self, "_pending_approx", None)
         c = res.check
         self.lbl_tilt.setText(f"{c.tilt_deg:.3f}°")
         self.lbl_pitch.setText(f"{c.pitch_x_mm:.3f} / {c.pitch_y_mm:.3f} mm")
         self.lbl_angle.setText(f"{c.axis_angle_deg:.2f}°")
+        self.lbl_normal.setText("–" if not self.teach_approx else
+                                f"{tool_angles(self.teach_approx[0], self.T).tilt_surface_deg:.3f}°")
         self.lbl_warn.setText("\n".join(c.warnings))
         self.editor.set_bad([])
         self._fill_points()
+        bad = teach_mismatch(*res.points, pitch_mm=self.pitch, n=self.n)
+        if bad:                                          # 손으로 기록한 점이 크게 틀리면 측정 전에 바로 알린다
+            QMessageBox.warning(self, "Check the taught points",
+                                "The three points are far from the design layout of taxels 1, 4 and 13:\n\n"
+                                + "\n".join("• " + s for s in bad)
+                                + "\n\nThe frame goes exactly through the three recorded points (P1 is the "
+                                  "origin) and the other taxels are interpolated between them, so a run follows them "
+                                  "as recorded. If P4 or P13 is not over its taxel, check it with Go next to Record, "
+                                  "re-record it and build the frame again.")
 
     def _ready(self) -> bool:
         if self.teach_points is None:
@@ -1297,10 +2023,16 @@ class MainWindow(QMainWindow):
         if not (resume and self.wps is not None):     # 이어하기는 멈춘 경로 그대로
             self.wps = self.waypoints()
             self.editor.set_spec(self.spec)
-            self.rig.call("update_meta", path=self.spec.to_dict(), protocol={
+            self.rig.call("update_meta", path=self.spec.to_dict(), indenter=self.indenter.to_dict(),
+                          sensor_bounds_mm=self.bounds, sensor_boundary=self.bounds_key, path_fit=self.fit_info,
+                          run_orientation="normal to sensor, yaw as recorded at P1",
+                          teach_record=teach_file.to_dict(self.teach_approx or self.approx, self._taxel_ids(),
+                                                          self.rig.info.get("tcp")),
+                          protocol={
                 "force_steps": list(pr.force_steps), "hold_s": pr.hold_s, "ramp_Nps": pr.ramp_Nps,
                 "release_hold_s": pr.release_hold_s, "repeats": pr.repeats,
-                "contact_search": pr.contact_search, "press_depth": pr.press_depth})
+                "contact_search": pr.contact_search, "press_depth": pr.press_depth,
+                "release_height": pr.release_height, "press_speed": pr.press_speed})
         self.reps = pr.repeats
         self.n_plan = len(self.wps) * pr.repeats
         self.run_t0 = time.perf_counter()
@@ -1406,11 +2138,13 @@ class MainWindow(QMainWindow):
         self.bar_run.setValue(int(100 * len(done) / max(1, n_plan)))
         if isinstance(wp_id, int):
             self._chan = wp_id - 1
+        self._cur_taxel = wp_id if isinstance(wp_id, int) else None
 
     def _on_event(self, row):
         t, name, taxel, cycle, target, note = row
         if name == "BIAS" and self.rig.cap:
             self.c0 = np.array(self.rig.cap[-1][1])     # 압자가 공중에 있을 때 = C₀
+            self.taxel_win.zero_at_bias()
         if name in EVENT_SKIP:
             return
         txt = ""
@@ -1444,14 +2178,21 @@ class MainWindow(QMainWindow):
         free = not self.busy and not estop and not self.dead
         taught = self.teach_points is not None
         has_path = bool(self.spec and len(self.spec))
-        for b in self.jog_buttons:
+        for b in self.jog_buttons + self.jog_rot_buttons:
             b.setEnabled(free)
         self.btn_teach.setEnabled(free and all(a is not None for a in self.approx))
         self.btn_teach_one.setEnabled(free and self.approx[0] is not None)
+        for b in (self.btn_teach_edit, self.btn_teach_load):
+            b.setEnabled(s != TEACHING)
         self.robot_panel.btn_scan.setEnabled(free and s not in (RUNNING, PAUSED, TEACHING))
-        self.btn_align_s.setEnabled(free and taught)
+        self.btn_align_n.setEnabled(free and taught)
         self.btn_align_b.setEnabled(free)
+        self.btn_press.setEnabled(free and (taught or self._manual_base()) and s not in (RUNNING, PAUSED, TEACHING))
+        for b in self.btn_use_contact:
+            b.setEnabled(self.last_contact is not None and s != TEACHING)
         self.btn_goto.setEnabled(free and bool(self.points))
+        for b, a in zip(self.btn_go_rec, self.approx):
+            b.setEnabled(free and (taught or a is not None))
         self.btn_pts_path.setEnabled(taught and bool(self.points))
         moving = s in (RUNNING, PAUSED, TEACHING) or bool(self.busy)
         self.btn_limits.setEnabled(not moving and not self.dead)
@@ -1462,6 +2203,7 @@ class MainWindow(QMainWindow):
         self.btn_pause.setEnabled(s in (RUNNING, PAUSED) and not estop)
         self.btn_abort.setEnabled(s in (RUNNING, PAUSED) and not estop)
         self.btn_recover.setEnabled(estop and not self.busy and not self.dead)
+        self.btn_reconnect.setEnabled(not self.busy and not self.dead and s not in (RUNNING, PAUSED, TEACHING))
         self.btn_recover.setProperty("variant", "danger" if self.btn_recover.isEnabled() else "")
         theme.restyle(self.btn_recover)
 
@@ -1510,6 +2252,10 @@ class MainWindow(QMainWindow):
         else:
             self.lbl_cap.setText("No capacitance data")
         self._update_chips(age, cap_live)
+        if self.taxel_win.isVisible():
+            running = self.rig.state in (RUNNING, PAUSED)
+            self.taxel_win.refresh(self.rig.cap, self.rig.extra.get("cap") or self.rig.info.get("cap") or {},
+                                   self._cur_taxel if running else None)
         if self.rig.log:
             self._show_log(self.rig.log)
         shown = "E-STOP" if self.rig.estop else STATE_TEXT.get(self.rig.state, self.rig.state)
@@ -1521,13 +2267,14 @@ class MainWindow(QMainWindow):
         if self._n_tick % 3 == 0:                       # 로봇 그림 · 한계 표는 10 Hz
             self.robot_panel.refresh(self.rig, self.limits, self.chk_idle.isChecked(), self.sp_search.value(),
                                      self.teach_points, self.T,
-                                     press_mm=None if self.chk_search.isChecked() else self.sp_depth.value())
+                                     press_mm=None if self.chk_search.isChecked() else self.sp_depth.value(),
+                                     release_mm=self.sp_release_height.value())
         if self.rig.pose is None:
             return
         p = np.array(self.rig.pose[:3])
         for j in range(3):
             self.lbl_tcp[j].setText(f"{1e3 * p[j]:.2f}")
-        ang = tool_angles(self.rig.pose, self.T)
+        ang = tool_angles(self.rig.pose, self.T, self.G)
         ok = lambda deg: "  ✓" if abs(deg) < 0.05 else ""
         self.lbl_tilt_v.setText(f"{ang.tilt_vertical_deg:.3f}°{ok(ang.tilt_vertical_deg)}")
         if self.T is not None:
@@ -1548,22 +2295,41 @@ class MainWindow(QMainWindow):
     def _update_chips(self, rft_age: float, cap_live: bool):
         if self.rig.estop:
             theme.set_chip(self.chip_robot, "Robot · stopped", "bad")
-        elif self.rig.pose is None:
+        elif self.rig.pose is None or self.rig.extra.get("robot", {}).get("connected") is False:
             theme.set_chip(self.chip_robot, "Robot · no data", "bad")
         else:
             theme.set_chip(self.chip_robot, "Robot · ready" if not self.busy else "Robot · moving",
                            "ok" if not self.busy else "info")
         theme.set_chip(self.chip_rft, "Load cell · live" if rft_age < 0.5 else "Load cell · no data",
                        "ok" if rft_age < 0.5 else "bad")
-        theme.set_chip(self.chip_cap, "Cap · live" if cap_live else "Cap · none", "ok" if cap_live else "idle")
+        st = self.rig.extra.get("cap") or self.rig.info.get("cap") or {}
+        if cap_live:
+            theme.set_chip(self.chip_cap, "Cap · live", "ok")
+        elif st.get("source") == "GW_Tactile" and not st.get("connected"):
+            theme.set_chip(self.chip_cap, "Cap · not connected", "bad")
+        else:
+            theme.set_chip(self.chip_cap, "Cap · none", "idle")
+        self.chip_cap.setToolTip(st.get("error") or "")
         theme.set_chip(self.chip_frame, "Frame · taught" if self.T is not None else "Frame · not taught",
                        "ok" if self.T is not None else "warn")
+
+    def show_taxels(self):
+        self.taxel_win.show()
+        self.taxel_win.raise_()
+        self.taxel_win.activateWindow()
+
+    def _open_taxels_at_start(self):
+        """켤 때: 메인 창이 다 뜬 뒤(최대화 포함) 그 위에 띄운다. 키보드 초점은 메인 창에 둔다."""
+        self.taxel_win.show()
+        self.taxel_win.raise_()
 
     def showEvent(self, ev):
         super().showEvent(ev)
         if not self._fitted:
             self._fitted = True
             QTimer.singleShot(200, self._fit_columns)        # 최대화가 끝난 뒤의 폭으로
+            if self.settings.value("taxel_win/open", True, type=bool):   # 지난번에 열어 두었으면 (처음엔 열림)
+                QTimer.singleShot(350, self._open_taxels_at_start)
 
     def changeEvent(self, ev):
         super().changeEvent(ev)
@@ -1590,7 +2356,94 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, ev):
         self.timer.stop()
+        if self.taxel_win.isVisible():
+            self.taxel_win.save_state()                  # 자식 창은 closeEvent 없이 같이 닫힌다 (열림 상태는 그대로 기억)
         super().closeEvent(ev)
+
+
+class TeachPointsDialog(QDialog):
+    """P1 · P2 · P3 자세를 직접 입력한다 (펜던트 Move 화면, Feature = Base와 같은 단위: mm · rad 회전벡터).
+    고치지 않은 줄은 원래 값을 그대로 돌려준다 (표시용 반올림으로 P1이 바뀌지 않게)."""
+
+    COLS = ("X mm", "Y mm", "Z mm", "RX rad", "RY rad", "RZ rad")
+
+    def __init__(self, parent, approx, taxels, current=None):
+        super().__init__(parent)
+        self.setWindowTitle("Teach points")
+        self.poses = list(approx)
+        self._orig = list(approx)
+        self._current = current
+        lay = QVBoxLayout(self)
+        lay.addWidget(theme.label("TCP pose of each point as the teach pendant shows it (Move screen, Feature = Base, "
+                                  "the same TCP as config ur.tcp): position in mm, rotation vector in rad. Leave a "
+                                  "whole row empty for a point you do not use. P1 is the reference.", "hint", wrap=True))
+        self.tbl = QTableWidget(3, 6)
+        self.tbl.setHorizontalHeaderLabels(list(self.COLS))
+        self.tbl.setVerticalHeaderLabels([f"P{k + 1} · taxel {t}" for k, t in enumerate(taxels)])
+        self.tbl.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self._texts = []
+        for r, pose in enumerate(approx):
+            self._fill_row(r, pose)
+            self._texts.append(self._row_texts(r))
+        lay.addWidget(self.tbl)
+        h = QHBoxLayout()
+        b = theme.button("Use current robot pose for the selected row", "ghost")
+        b.setEnabled(current is not None)
+        b.clicked.connect(self._use_current)
+        h.addWidget(b)
+        h.addStretch(1)
+        lay.addLayout(h)
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        box.accepted.connect(self.accept)
+        box.rejected.connect(self.reject)
+        lay.addWidget(box)
+        self.resize(760, 260)
+
+    def _fill_row(self, r, pose):
+        vals = [""] * 6 if pose is None else [f"{x:.4f}" for x in teach_file.mm_from_m(pose)[:3]] + \
+            [f"{x:.6f}" for x in pose[3:6]]
+        for c, t in enumerate(vals):
+            it = QTableWidgetItem(t)
+            it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.tbl.setItem(r, c, it)
+
+    def _row_texts(self, r):
+        return [(self.tbl.item(r, c).text() if self.tbl.item(r, c) else "").strip() for c in range(6)]
+
+    def _use_current(self):
+        rows = sorted({i.row() for i in self.tbl.selectedIndexes()})
+        if rows and self._current is not None:
+            self._fill_row(rows[0], self._current)
+            self._orig[rows[0]] = list(self._current)
+            self._texts[rows[0]] = self._row_texts(rows[0])
+
+    def values(self):
+        """표 → P1 · P2 · P3 자세 [m, rad] (빈 줄은 None). 잘못된 칸이 있으면 ValueError."""
+        out = []
+        for r in range(3):
+            t = self._row_texts(r)
+            if t == self._texts[r]:                  # 고치지 않은 줄: 원래 값 그대로
+                out.append(None if self._orig[r] is None else list(self._orig[r]))
+            elif not any(t):
+                out.append(None)
+            elif not all(t):
+                raise ValueError(f"P{r + 1}: fill all six values or leave the whole row empty")
+            else:
+                try:
+                    out.append(teach_file.m_from_mm(teach_file.check_pose_mm([float(x) for x in t], f"P{r + 1}")))
+                except ValueError as e:
+                    raise ValueError(str(e) if "P" in str(e)[:3] else f"P{r + 1}: {e}") from None
+        if all(p is None for p in out):
+            raise ValueError("Enter at least P1")
+        return out
+
+    def accept(self):
+        try:
+            self.poses = self.values()
+        except ValueError as e:
+            QMessageBox.warning(self, "Teach points", str(e))
+            return
+        super().accept()
 
 
 class _FrameSelect:

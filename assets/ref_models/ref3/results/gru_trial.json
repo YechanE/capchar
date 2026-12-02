@@ -1,0 +1,63 @@
+{
+ "args": {
+  "data": "C:\\Users\\Juyeon\\Documents\\Gwanakanalog\\TIPA_Slip\\data",
+  "out": "C:\\Users\\Juyeon\\Documents\\Gwanakanalog\\TIPA_Slip\\results",
+  "model": "gru",
+  "split": "trial",
+  "win": 60,
+  "stride": 4,
+  "epochs": 60,
+  "patience": 12,
+  "bs": 128,
+  "lr": 0.001,
+  "seed": 0,
+  "amp_norm": false
+ },
+ "results": [
+  {
+   "tag": "trial",
+   "f1": 0.8914837165940548,
+   "f1c": [
+    0.9849998453592306,
+    0.9083960489181562,
+    0.7810552555047776
+   ],
+   "acc": 0.9359287153919593,
+   "ev_acc": 0.9428571428571428,
+   "cm": [
+    [
+     15924,
+     136,
+     159
+    ],
+    [
+     95,
+     7725,
+     1172
+    ],
+    [
+     95,
+     155,
+     2820
+    ]
+   ],
+   "ecm": [
+    [
+     0,
+     0,
+     0
+    ],
+    [
+     0,
+     46,
+     3
+    ],
+    [
+     0,
+     3,
+     53
+    ]
+   ]
+  }
+ ]
+}

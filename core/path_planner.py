@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import random
 from dataclasses import dataclass
-from typing import Dict, List, Sequence, Union
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -15,6 +16,7 @@ from core.frames import grid_to_base
 class Waypoint:
     id: Union[int, str]       # 탁셀 번호, 또는 드로잉 점이면 'W3' 같은 이름
     p: np.ndarray             # 표면 위 점 (베이스 좌표, m)
+    rv: Optional[np.ndarray] = None   # 이 점에서 쓸 툴 자세 (회전벡터). None이면 측정 기본 자세 (센서 법선)
 
 
 def order_preset(name: str, n: int = 4, seed=None) -> List[int]:
@@ -175,3 +177,108 @@ def save_path_csv(spec: PathSpec, path, pitch_mm: float, n: int = 4):
         else:
             w.writerow(["u_mm", "v_mm"])
             w.writerows([[f"{u:.4f}", f"{v:.4f}"] for u, v in spec.preview_uv(pitch_mm, n)])
+
+
+# ── 인덴터 맞춤 경로: 센서 경계 안 · 2.75 mm · 끝 맞춤 ─────────────────────
+# 경계가 사각형이라 TCP 허용 범위도 사각형이고 u, v를 따로 정할 수 있다 (윤곽의 최소·최대만 필요).
+# 축마다: 허용 길이 L = (n − 1)·step + r. r ≤ edge_min이면 n점을 가운데에, 크면 왼쪽 끝부터 step으로 n점 + 오른쪽 끝점.
+# 후보 8개를 인덴터 9개로 비교해 고른 방법 (덮임이 최대이면서 가장 고르게 누르고 짧은 칸이 줄 끝에만 생김).
+
+def sensor_bounds(bounds) -> Tuple[float, float, float, float]:
+    """[lo, hi] (두 축 같음) 또는 [u0, u1, v0, v1] → (u0, u1, v0, v1) [mm]."""
+    b = [float(x) for x in bounds]
+    if len(b) == 2:
+        return b[0], b[1], b[0], b[1]
+    if len(b) == 4:
+        return b[0], b[1], b[2], b[3]
+    raise ValueError(f"Sensor bounds need 2 or 4 numbers: {bounds}")
+
+
+def fit_axis(a: float, b: float, step: float = 2.75, edge_min: float = 0.5) -> List[float]:
+    """허용 범위 [a, b] 안의 점. 간격 step, 끝까지 닿도록 마지막 칸만 짧게 (남는 길이가 edge_min 이하면 가운데 맞춤)."""
+    L = b - a
+    if L < -1e-9:
+        return []
+    n = int(math.floor(max(L, 0.0) / step + 1e-9)) + 1
+    r = max(L - (n - 1) * step, 0.0)
+    if r <= edge_min + 1e-12:
+        return [a + r / 2 + k * step for k in range(n)]
+    return [a + k * step for k in range(n)] + [b]
+
+
+def allowed_range(indenter, bounds) -> Tuple[Tuple[float, float], Tuple[float, float]]:
+    """인덴터 전체가 경계 안에 있도록 TCP가 갈 수 있는 범위 ((u_lo, u_hi), (v_lo, v_hi)) [mm]."""
+    u0, u1, v0, v1 = sensor_bounds(bounds)
+    eu0, eu1, ev0, ev1 = indenter.extent_mm()
+    return (u0 - eu0, u1 - eu1), (v0 - ev0, v1 - ev1)
+
+
+def snake_grid(us: Sequence[float], vs: Sequence[float]) -> np.ndarray:
+    """줄마다 방향을 바꿔 잇는다 (이웃한 점 사이 = 격자 간격)."""
+    out = []
+    for i, v in enumerate(vs):
+        out += [(u, v) for u in (us if i % 2 == 0 else list(us)[::-1])]
+    return np.array(out, float).reshape(-1, 2)
+
+
+def outside_points(indenter, uv_points, bounds, tol: float = 1e-6) -> List[int]:
+    """인덴터 일부가 센서 경계 밖으로 나가는 경로 점의 순번."""
+    (ua, ub), (va, vb) = allowed_range(indenter, bounds)
+    pts = np.asarray(uv_points, float).reshape(-1, 2)
+    bad = (pts[:, 0] < ua - tol) | (pts[:, 0] > ub + tol) | (pts[:, 1] < va - tol) | (pts[:, 1] > vb + tol)
+    return [int(i) for i in np.flatnonzero(bad)]
+
+
+def coverage_pct(indenter, uv_points, bounds, res_mm: float = 0.1) -> float:
+    """센서 경계 사각형 중 경로의 인덴터가 한 번이라도 누르는 면적 [%] (res_mm 간격 표본)."""
+    from core.indenter import points_in_polygon
+    u0, u1, v0, v1 = sensor_bounds(bounds)
+    gu = np.arange(u0 + res_mm / 2, u1, res_mm)
+    gv = np.arange(v0 + res_mm / 2, v1, res_mm)
+    grid = np.column_stack([a.ravel() for a in np.meshgrid(gu, gv)])
+    hit = np.zeros(len(grid), bool)
+    polys = indenter.polygons_mm()
+    for p in np.asarray(uv_points, float).reshape(-1, 2):
+        for poly in polys:
+            lo, hi = poly.min(axis=0) + p, poly.max(axis=0) + p
+            box = (grid[:, 0] >= lo[0]) & (grid[:, 0] <= hi[0]) & (grid[:, 1] >= lo[1]) & (grid[:, 1] <= hi[1])
+            idx = np.flatnonzero(box & ~hit)
+            if len(idx):
+                hit[idx] |= points_in_polygon(grid[idx], poly + p)
+    return float(hit.mean() * 100.0)
+
+
+@dataclass
+class FitResult:
+    spec: PathSpec
+    allowed: Tuple[Tuple[float, float], Tuple[float, float]]
+    bounds: Tuple[float, float, float, float]
+    step_mm: float
+    edge_min_mm: float
+    coverage_pct: float
+    shortest_mm: float
+
+    def to_dict(self) -> dict:
+        return {"method": "edge-fit snake", "bounds_mm": list(self.bounds), "step_mm": self.step_mm,
+                "edge_min_mm": self.edge_min_mm, "points": len(self.spec), "coverage_pct": round(self.coverage_pct, 2),
+                "shortest_step_mm": round(self.shortest_mm, 4),
+                "allowed_tcp_mm": [list(map(lambda x: round(x, 4), r)) for r in self.allowed]}
+
+
+def fit_path(indenter, bounds, step_mm: float = 2.75, edge_min_mm: float = 0.5) -> FitResult:
+    """인덴터가 센서 경계를 벗어나지 않으면서 센서를 거의 꽉 채우는 지그재그 경로."""
+    if not step_mm > 0:
+        raise ValueError(f"Step must be positive: {step_mm}")
+    (ua, ub), (va, vb) = allowed_range(indenter, bounds)
+    if ub < ua - 1e-9 or vb < va - 1e-9:
+        u0, u1, v0, v1 = sensor_bounds(bounds)
+        eu0, eu1, ev0, ev1 = indenter.extent_mm()
+        raise ValueError(f"The indenter ({eu1 - eu0:.2f} × {ev1 - ev0:.2f} mm) does not fit inside the sensor area "
+                         f"({u1 - u0:.2f} × {v1 - v0:.2f} mm)")
+    us = fit_axis(ua, max(ub, ua), step_mm, edge_min_mm)
+    vs = fit_axis(va, max(vb, va), step_mm, edge_min_mm)
+    uv = snake_grid(us, vs)
+    steps = np.linalg.norm(np.diff(uv, axis=0), axis=1)
+    spec = PathSpec.from_points(uv, source="fit")
+    return FitResult(spec, ((ua, ub), (va, vb)), sensor_bounds(bounds), float(step_mm), float(edge_min_mm),
+                     coverage_pct(indenter, uv, bounds), float(steps.min()) if len(steps) else 0.0)

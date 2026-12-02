@@ -1,0 +1,4 @@
+pyserial>=3.5
+numpy>=1.21
+torch>=2.0
+matplotlib>=3.5   # replay.py --plot only

@@ -1,0 +1,4 @@
+﻿indenter,n_trials,pooled_rmse_N,pooled_bias_N,mean_peak_error_pct,min_peak_error_pct,max_peak_error_pct
+2x2,9,0.1087,-0.0697,-1.07,-3.11,+1.77
+3x3,4,0.2542,-0.1585,+0.15,-1.98,+1.94
+4x4,1,0.3369,-0.1978,+1.06,+1.06,+1.06

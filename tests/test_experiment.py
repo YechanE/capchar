@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -42,6 +43,55 @@ class ExperimentTests(unittest.TestCase):
 
     def events(self, rig):
         return pd.read_csv(rig.logger.dir / "events.csv")
+
+    def test_press_speed_sets_descent_and_press_moves(self):
+        rig = self.rig(with_cap=False)
+        T = self.true_frame(rig)
+        rig.exp.set_frame(T)
+        wp = Waypoint(1, rig.pad.center(1))
+        moves, searches = [], []
+        move_l, descend = rig.robot.move_l, rig.exp._descend_until_contact
+        rig.robot.move_l = lambda pose, v=0.05, a=0.3: (moves.append((list(pose), v)), move_l(pose, v, a))[1]
+        rig.exp._descend_until_contact = lambda v, *a: (searches.append(v), descend(v, *a))[1]
+        # 접촉 탐색 끔: 누름 · 제하 이동이 그 속도
+        pr = Protocol(force_steps=(), hold_s=0.2, release_hold_s=0.1, contact_search=False, press_depth=0.0002,
+                      release_height=0.001, press_speed=0.0004)
+        self.assertEqual(rig.exp.submit(lambda e: e.run([wp], pr)).result(timeout=60).status, DONE)
+        press = [v for pose, v in moves if abs((np.array(pose[:3]) - wp.p) @ T[:3, 2] + 0.0002) < 1e-9]
+        release = [v for pose, v in moves if abs((np.array(pose[:3]) - wp.p) @ T[:3, 2] - 0.001) < 1e-9]
+        self.assertEqual((press, release), ([0.0004], [0.0004]))
+        # 접촉 탐색 켬: 접촉을 찾아 내려가는 속도
+        pr = Protocol(force_steps=(0.5,), hold_s=0.3, ramp_Nps=4.0, release_hold_s=0.1, press_speed=0.0015)
+        self.assertEqual(rig.exp.submit(lambda e: e.run([wp], pr)).result(timeout=60).status, DONE)
+        self.assertEqual(searches, [0.0015])
+        # 정하지 않으면 MotionConfig.v_probe, 범위 밖이면 움직이기 전에 거부
+        self.assertEqual(rig.exp._press_v(Protocol()), FAST.v_probe)
+        for bad in (0.0, -0.001, 0.0051, float("nan")):
+            with self.assertRaisesRegex(ValueError, "Press speed"):
+                rig.exp.check_protocol(Protocol(press_speed=bad))
+        ev = list(self.events(rig)["note"].dropna())
+        self.assertTrue(any("press speed 0.40 mm/s" in s for s in ev))
+
+    def test_waypoint_orientation_is_used_when_pressing(self):
+        # 웨이포인트에 기록한 툴 자세(rv)가 있으면 이동 · 누름 · 제하 모두 그 자세, 없으면 센서 법선 자세
+        from scipy.spatial.transform import Rotation
+        rig = self.rig(with_cap=False)
+        T = self.true_frame(rig)
+        rig.exp.set_frame(T)
+        normal_rv = rig.exp.rotvec                       # 자세가 없을 때: 좌표계를 받을 때 요 그대로, 면 ∥ 센서
+        np.testing.assert_allclose(frames.tool_z(normal_rv), -T[:3, 2], atol=1e-12)
+        turned = (Rotation.from_rotvec(normal_rv) * Rotation.from_euler("z", 4, degrees=True)).as_rotvec()
+        pr = Protocol(force_steps=(0.5,), hold_s=0.8, release_hold_s=0.1, contact_search=False,
+                      press_depth=0.0002, release_height=0.001)
+        for rv, want in ((turned, turned), (None, normal_rv)):
+            wp = Waypoint(1, rig.pad.center(1), rv)
+            fut = rig.exp.submit(lambda e: e.run([wp], pr))
+            self.assertTrue(wait_until(lambda: rig.logger.state["phase"] == "HOLD", timeout=30))
+            pose = rig.robot.tcp_pose()
+            np.testing.assert_allclose(pose[:3], wp.p - 0.0002 * T[:3, 2], atol=2e-5)
+            np.testing.assert_allclose(Rotation.from_rotvec(pose[3:]).as_matrix(),
+                                       Rotation.from_rotvec(want).as_matrix(), atol=1e-4)
+            self.assertEqual(fut.result(timeout=60).status, DONE)
 
     def test_teach_then_measure_two_taxels(self):
         rig = self.rig()
@@ -218,8 +268,17 @@ class ExperimentTests(unittest.TestCase):
         rig = self.rig()
         rig.exp.set_frame(self.true_frame(rig))
         wps = waypoints_from_order([6, 11], rig.pad.centers())
-        pr = Protocol(contact_search=False, press_depth=0.00015, hold_s=0.6, release_hold_s=0.1)
+        pr = Protocol(contact_search=False, press_depth=0.00015, release_height=0.0045,
+                      hold_s=0.6, release_hold_s=0.1)
         seen, stop = [], threading.Event()
+        released = []
+        original_wait = rig.exp._wait
+
+        def wait(sec):
+            if rig.logger.state["phase"] == "RELEASE":
+                p = np.array(rig.robot.tcp_pose()[:3])
+                released.append(float((p - rig.exp.current[2].p) @ rig.pad.normal))
+            original_wait(sec)
 
         def watch():                                    # 유지 중 TCP 높이(실제 표면 기준)와 힘
             while not stop.is_set():
@@ -230,19 +289,25 @@ class ExperimentTests(unittest.TestCase):
                 time.sleep(0.01)
 
         threading.Thread(target=watch, daemon=True).start()
-        res = rig.exp.submit(lambda e: e.run(wps, pr)).result(timeout=60)
+        with patch.object(rig.exp, "_wait", side_effect=wait):
+            res = rig.exp.submit(lambda e: e.run(wps, pr)).result(timeout=60)
         stop.set()
         self.assertEqual(res.status, DONE, res.message)
         self.assertEqual(res.done, [(0, 0), (0, 1)])
         h, f = np.array(seen).T
         np.testing.assert_allclose(h, -0.00015, atol=2e-5)
         self.assertAlmostEqual(float(np.median(f)), 8.0 * 0.15, delta=0.15)   # 가짜 센서 강성 8 N/mm
+        self.assertEqual(len(released), 2)
+        np.testing.assert_allclose(released, pr.release_height, atol=2e-5)
+        final_height = float((np.array(rig.robot.tcp_pose()[:3]) - wps[-1].p) @ rig.pad.normal)
+        self.assertAlmostEqual(final_height, pr.release_height, delta=2e-5)  # z_safe보다 높게 설정해도 다시 내려가지 않음
         rig.close()
         ev = self.events(rig)
         names = list(ev["event"])
         self.assertNotIn("CONTACT", names)
         self.assertEqual((names.count("HOLD"), names.count("TAXEL_DONE")), (2, 2))
         self.assertIn("depth 0.15 mm", ev.loc[ev["event"] == "RUN_START", "note"].iloc[0])
+        self.assertIn("release height 4.50 mm", ev.loc[ev["event"] == "RUN_START", "note"].iloc[0])
         summary, _ = summarize(rig.logger.dir)
         self.assertEqual(sorted(summary["taxel"]), [6, 11])
         self.assertTrue((summary["dC_rel"] > 0).all())
@@ -267,6 +332,22 @@ class ExperimentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "deeper than the indentation depth limit"):
             fut.result(timeout=10)
         self.assertAlmostEqual(rig.robot.tcp_pose()[2], z0, places=6)
+
+    def test_invalid_or_unreachable_release_height_is_rejected_before_motion(self):
+        rig = self.rig(with_cap=False)
+        rig.exp.set_frame(self.true_frame(rig))
+        wps = waypoints_from_order([6], rig.pad.centers())
+        before = rig.robot.tcp_pose()
+        for height in (-0.001, float("nan"), float("inf")):
+            with self.subTest(height=height), self.assertRaisesRegex(ValueError, "Release height"):
+                rig.exp.run(wps, Protocol(contact_search=False, release_height=height))
+        # 기본 대기 높이는 통과하지만 새로 설정한 제하 높이는 도달할 수 없음.
+        normal = rig.pad.normal
+        allowed = lambda pose: float((np.array(pose[:3]) - wps[0].p) @ normal) < 0.004
+        with patch.object(rig.robot, "check_pose", side_effect=allowed):
+            with self.assertRaisesRegex(ValueError, "outside the safety limits"):
+                rig.exp.run(wps, Protocol(contact_search=False, release_height=0.0045))
+        np.testing.assert_allclose(rig.robot.tcp_pose(), before, atol=1e-8)
 
     def test_unreachable_waypoint_is_rejected_before_motion(self):
         rig = self.rig(with_cap=False)

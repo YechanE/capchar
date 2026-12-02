@@ -14,6 +14,9 @@
        sync.csv에 한 줄씩 쓴다. 위치·속도는 선형, 회전은 Slerp(회전벡터 표현이 θ와 θ−2π로 바뀌어도 맞게).
        로봇 샘플과 가장 먼 ft 행의 간격(robot_gap_ms)도 같이 적는다.
 
+    3) 촉각 센서 (cap.csv): ft 행마다 그 시각 이전의 마지막 Cap 프레임 값(c00 … c15)과 그 프레임의 나이 cap_age_ms를
+       붙인다 (보간하지 않음: 프레임이 바뀌는 순간을 흐리지 않게). 0.5 s보다 오래된 프레임은 빈칸.
+
 RFT 쪽 시각은 USB 묶음이 PC에 도착한 시각에서 공칭 주기만큼 앞당긴 값이다. USB 지연(latency timer)만큼
 늦을 수 있으므로 실측하면 rft_latency_s로 뺀다 (계획서 §12 P1의 rft_rate_test로 잰다). 기본 0.
 """
@@ -59,8 +62,73 @@ class ClockMap:
                 "read_lag_max_ms": round(self.lag_max * 1e3, 3)}
 
 
+def _contact_heights(run: pathlib.Path, times: np.ndarray) -> np.ndarray:
+    """측정별 접촉 검출 높이를 이벤트 시각으로 대응시킨다. 이동·종료 시 기준 해제."""
+    import pandas as pd
+
+    result = np.full(len(times), np.nan)
+    path = run / "events.csv"
+    if not path.exists():
+        return result
+    try:
+        events = pd.read_csv(path)
+    except pd.errors.EmptyDataError:
+        return result
+    if not {"t", "event", "note"} <= set(events.columns):
+        return result
+    resets = {"MOVE", "IDLE", "RUN_START", "RUN_DONE", "DRY_RUN_START", "TEACH_PROBE", "PAUSED",
+              "TRIP", "ESTOP", "ABORTED", "ERROR"}
+    events = events.loc[events["event"].isin(resets | {"CONTACT"})].dropna(subset=["t"])
+    events = events.sort_values("t", kind="stable")
+    if events.empty:
+        return result
+    heights = []
+    for _, event in events.iterrows():
+        height = np.nan
+        if event["event"] == "CONTACT":
+            try:
+                note = json.loads(event["note"])
+                height = float(note["h_um"]) / 1000.0
+                if not np.isfinite(height):
+                    height = np.nan
+            except (ValueError, TypeError, KeyError):
+                pass
+        heights.append(height)
+    indices = np.searchsorted(events["t"].to_numpy(), times, side="right") - 1
+    valid = indices >= 0
+    result[valid] = np.asarray(heights)[indices[valid]]
+    return result
+
+
+CAP_MAX_AGE_S = 0.5
+
+
+def _cap_at(run: pathlib.Path, times: np.ndarray):
+    """ft 시각마다 그 전 마지막 Cap 프레임. @return ({열: 값}, 나이 [s]) 또는 (None, None)."""
+    import pandas as pd
+
+    path = run / "cap.csv"
+    if not path.exists():
+        return None, None
+    try:
+        cap = pd.read_csv(path)
+    except pd.errors.EmptyDataError:
+        return None, None
+    chan = [c for c in cap.columns if len(c) == 3 and c[0] == "c" and c[1:].isdigit()]
+    cap = cap.dropna(subset=["t"]).sort_values("t", kind="stable")
+    if cap.empty or not chan:
+        return None, None
+    tc = cap["t"].to_numpy(float)
+    i = np.searchsorted(tc, times, side="right") - 1
+    j = np.clip(i, 0, None)
+    age = times - tc[j]
+    ok = (i >= 0) & (age <= CAP_MAX_AGE_S)
+    cols = {c: np.where(ok, cap[c].to_numpy(float)[j], np.nan) for c in chan}
+    return cols, np.where(ok, age, np.nan)
+
+
 def make_synced(run_dir, rft_latency_s: Optional[float] = None, out_name: str = "sync.csv") -> dict:
-    """ft.csv + robot.csv → sync.csv (RFT 샘플마다 그 순간의 로봇 자세). 요약 통계를 돌려준다."""
+    """ft + robot + 접촉 이벤트 + Cap → sync.csv. RFT 시각의 위치, 센서 기준 깊이 [mm], 그때의 탁셀 값."""
     import pandas as pd
     from scipy.spatial.transform import Rotation, Slerp
 
@@ -74,7 +142,11 @@ def make_synced(run_dir, rft_latency_s: Optional[float] = None, out_name: str = 
     rb = rb.dropna(subset=[tcol]).sort_values(tcol).drop_duplicates(tcol)
     out = ft.copy()
     out["t"] = ft["t"] - rft_latency_s
-    stats = {"rows": int(len(out)), "robot_rows": int(len(rb)), "time_column": tcol, "rft_latency_s": rft_latency_s}
+    depth_cols = ["indent_depth_mm", "contact_height_mm", "contact_depth_mm"]
+    for column in depth_cols:
+        out[column] = np.nan
+    stats = {"rows": int(len(out)), "robot_rows": int(len(rb)), "time_column": tcol, "rft_latency_s": rft_latency_s,
+             "rows_with_depth": 0, "rows_with_contact_depth": 0}
     if len(rb) < 2 or not len(out):
         out.to_csv(run / out_name, index=False)
         return stats
@@ -105,15 +177,36 @@ def make_synced(run_dir, rft_latency_s: Optional[float] = None, out_name: str = 
     T = meta.get("frame_T")
     if T is not None:                               # 센서 좌표 (탁셀 1 중심 원점, mm)
         T = np.asarray(T, float)
-        d = (out[["x", "y", "z"]].to_numpy() - T[:3, 3]) * 1e3
-        out["su"], out["sv"], out["sh"] = d @ T[:3, 0], d @ T[:3, 1], d @ T[:3, 2]
-    cols = ["t", "fx", "fy", "fz", "tx", "ty", "tz", "overload", "taxel", "phase",
+        G = meta.get("grid_map")
+        if G is not None:                           # 기록한 세 점을 꼭 지나는 보간 (frames.grid_map), robot.csv와 같은 값
+            G = np.asarray(G, float)
+            s = np.linalg.solve(G[:3, :3], (out[["x", "y", "z"]].to_numpy() - G[:3, 3]).T).T
+            out["su"], out["sv"], out["sh"] = s[:, 0], s[:, 1], s[:, 2]
+        else:
+            d = (out[["x", "y", "z"]].to_numpy() - T[:3, 3]) * 1e3
+            out["su"], out["sv"], out["sh"] = d @ T[:3, 0], d @ T[:3, 1], d @ T[:3, 2]
+        out["indent_depth_mm"] = np.maximum(0.0, -out["sh"])
+        contact_heights = _contact_heights(run, t)
+        out["contact_height_mm"] = np.where(inside, contact_heights, np.nan)
+        out["contact_depth_mm"] = np.maximum(0.0, out["contact_height_mm"] - out["sh"])
+    cap_cols, cap_age = _cap_at(run, t)
+    cap_names = []
+    if cap_cols is not None:
+        for c, v in cap_cols.items():
+            good = v[np.isfinite(v)]
+            whole = len(good) and np.all(good == np.round(good))
+            out[c] = pd.Series(v, index=out.index).astype("Int64") if whole else v   # 실제 센서 raw는 정수 그대로 (%.7g로 자르지 않게)
+        out["cap_age_ms"] = cap_age * 1e3
+        cap_names = list(cap_cols) + ["cap_age_ms"]
+        stats["rows_with_cap"] = int(np.isfinite(cap_age).sum())
+    cols = ["t", "fx", "fy", "fz", "tx", "ty", "tz", "overload"] + (["zeroing"] if "zeroing" in out else []) + ["taxel", "phase",
             "x", "y", "z", "rx", "ry", "rz", "vx", "vy", "vz"] + (["su", "sv", "sh"] if T is not None else []) + \
-           ["robot_gap_ms"]
+           depth_cols + ["robot_gap_ms"] + cap_names
     out = out[cols].copy()
     out["t"] = out["t"].map("{:.6f}".format)        # 시각은 µs까지 (%.7g로는 1 ms 단위로 잘린다)
     out.to_csv(run / out_name, index=False, float_format="%.7g")
     dt = np.diff(tr)
     stats.update(robot_rate_hz=round(1.0 / float(np.median(dt)), 1), robot_gap_max_ms=round(float(np.nanmax(out["robot_gap_ms"])), 3),
-                 rows_with_pose=int(inside.sum()))
+                 rows_with_pose=int(inside.sum()), rows_with_depth=int(out["indent_depth_mm"].notna().sum()),
+                 rows_with_contact_depth=int(out["contact_depth_mm"].notna().sum()))
     return stats

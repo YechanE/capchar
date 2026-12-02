@@ -40,6 +40,7 @@ class MockCapStream(threading.Thread):
         self._f_peak = 0.0
         self._rng = random.Random(seed + 1)
         self._alive = True
+        self.frames = 0
 
     def _channel(self, i: int) -> float:
         xyz = self.arm.pose_at(time.perf_counter())
@@ -71,6 +72,13 @@ class MockCapStream(threading.Thread):
             except Exception:
                 pass
             fid += 1
+            self.frames = fid
+
+    def status(self) -> dict:
+        """GUI Taxels 창이 실제 센서(GWTactile.status)와 같은 모양으로 읽는다."""
+        return {"source": "simulated", "connected": self.is_alive(), "streaming": self.is_alive(), "port": "SIM",
+                "host": "", "chips": {}, "bus": None, "rot": 0, "mirror": False, "fps": self.frame_hz,
+                "frames": self.frames, "scan_us": 0, "error": None, "cells": []}
 
     def stop(self):
         self._alive = False

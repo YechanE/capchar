@@ -6,6 +6,8 @@ import threading
 import time
 import unittest
 
+import numpy as np
+
 from core.logger import RunLogger
 
 
@@ -57,12 +59,97 @@ class LoggerTests(unittest.TestCase):
         b.close()
         self.assertEqual(event_names(a.dir), ["LOG_START", "X", "LOG_STOP"])
 
+    def test_rate_limits_each_stream_and_keeps_all_events(self):
+        log = RunLogger(self.tmp.name, rate_hz=100)
+        self.addCleanup(log.close)
+        for k in range(1000):
+            log.ft(10 + k * 0.001, [0] * 6)
+            if k % 2 == 0:
+                log.put("robot", [10 + k * 0.001])      # native 500 Hz
+            if k % 100 == 0:
+                log.cap(10 + k * 0.001, k, [1] * 16)   # native 10 Hz
+            log.event("SAMPLE_EVENT")
+        log.close()
+        self.assertEqual(log.rows["ft"], 100)
+        self.assertEqual(log.rows["robot"], 100)
+        self.assertEqual(log.rows["cap"], 10)
+        self.assertEqual(event_names(log.dir).count("SAMPLE_EVENT"), 1000)
+        times = np.array([float(row[0]) for row in read(log.dir / "ft.csv")[1:]])
+        np.testing.assert_allclose(np.diff(times), 0.01, atol=1e-6)
+
+    def test_rate_change_full_rate_validation_and_session_reset(self):
+        log = RunLogger(self.tmp.name, rate_hz=100)
+        self.addCleanup(log.close)
+        for k in range(1000):
+            log.ft(k * 0.001, [0] * 6)
+        log.set_rate_hz(25)
+        for k in range(1000):
+            log.ft(1 + k * 0.001, [0] * 6)
+        log.set_rate_hz(0)
+        for k in range(1000):
+            log.ft(2 + k * 0.001, [0] * 6)
+        for invalid in (-1, float("nan"), float("inf")):
+            with self.subTest(rate=invalid), self.assertRaises(ValueError):
+                log.set_rate_hz(invalid)
+        first = log.stop_recording(wait_sync=True)
+        self.assertEqual(log.rows["ft"], 1125)
+        self.assertEqual(event_names(first).count("LOG_RATE"), 2)
+        meta = json.loads((first / "meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta["logging"]["rate_hz"], 0)
+        second = log.start_recording(rate_hz=100)
+        log.ft(0.0, [0] * 6)
+        log.stop_recording(wait_sync=True)
+        third = log.start_recording()
+        log.ft(0.001, [0] * 6)                          # 같은 시간 구간이어도 새 세션의 첫 샘플은 저장
+        log.close()
+        self.assertEqual(len(read(second / "ft.csv")), 2)
+        self.assertEqual(len(read(third / "ft.csv")), 2)
+        self.assertEqual(log.status()["rate_hz"], 100)
+
+    def test_trace_uses_saved_robot_rate_and_clock_keeps_all_samples(self):
+        class Robot:
+            def state(self):
+                return time.perf_counter(), [0.4, 0, 0.1, 0, 0, 0], [0] * 6, None
+
+        log = RunLogger(self.tmp.name, rate_hz=20, sync_on_close=False)
+        self.addCleanup(log.close)
+        log.start()
+        log.start_trace()
+        log.attach_robot(Robot())
+        time.sleep(0.4)
+        log.close()
+        robot = read(log.dir / "robot.csv")[1:]
+        trace = read(log.dir / "trace_01.csv")[1:]
+        self.assertGreaterEqual(len(robot), 5)
+        self.assertLessEqual(len(robot), 12)
+        self.assertEqual(trace, robot)
+        self.assertGreater(log.clock.n, len(robot) * 3)
+
     def test_put_after_close_is_ignored(self):
         log = RunLogger(self.tmp.name)
         log.start()
         log.close()
         log.event("LATE")
         self.assertEqual(event_names(log.dir), ["LOG_START", "LOG_STOP"])
+
+    def test_surface_depth_column_uses_sensor_normal_and_stays_blank_without_frame(self):
+        from core import frames
+        from sim.contact import VirtualPad
+        log = RunLogger(self.tmp.name)
+        self.addCleanup(log.close)
+        pose = [0.4, 0, 0.1, 0, 0, 0]
+        _, cols = log._sensor_cols(pose)
+        self.assertEqual(cols[-1], "")
+        pad = VirtualPad(tilt_x_deg=25, tilt_y_deg=-15)
+        T = frames.sensor_frame(pad.center(1), pad.center(4), pad.center(13))
+        log.set_frame(T)
+        for height in (0.5, 0, -0.3):
+            position = pad.center(6) + height * 1e-3 * T[:3, 2]
+            _, cols = log._sensor_cols([*position, 0, 0, 0])
+            self.assertAlmostEqual(float(cols[2]), height, places=4)
+            self.assertAlmostEqual(float(cols[-1]), max(0, -height), places=4)
+        self.assertEqual(log.STREAMS["robot"][-1], "indent_depth_mm")
+        self.assertEqual(log.base_meta["depth_columns"]["unit"], "mm")
 
     def test_stop_start_new_folder_and_drop_while_off(self):
         log = RunLogger(self.tmp.name, meta={"a": 1}, name="first", autostart=False)

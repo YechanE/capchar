@@ -1,0 +1,272 @@
+13 trials: slip_papercup/001, slip_pen/001, slip_pen/002, slip_pen/003, slipfinger/001, slipfinger/002, stable_papercup/001, stable_papercup/002, stable_pen/001, stable_pen/002, stable_pen/003, stablefinger/001, stablefinger/002
+[trial] logreg 195 params | train 13208 win {'idle': 6413, 'stable': 3942, 'slip': 2853} | val 6058 | test 28281
+[trial] test trials: slip_pen/003, slipfinger/002, stable_papercup/002, stable_pen/003, stablefinger/002
+  ep   0  loss 0.9599  val macroF1 0.718  *
+  ep   1  loss 0.7858  val macroF1 0.733  *
+  ep   2  loss 0.7348  val macroF1 0.737  *
+  ep   3  loss 0.7071  val macroF1 0.744  *
+  ep   4  loss 0.6901  val macroF1 0.744  *
+  ep   5  loss 0.6800  val macroF1 0.738
+  ep   6  loss 0.6687  val macroF1 0.746  *
+  ep  10  loss 0.6486  val macroF1 0.746
+  ep  11  loss 0.6469  val macroF1 0.755  *
+  ep  15  loss 0.6357  val macroF1 0.748
+  ep  20  loss 0.6317  val macroF1 0.750
+[trial] best val macroF1 0.755  (4 s)
+[trial] TEST window  acc 0.707  macroF1 0.622  (F1 idle 0.784 / stable 0.787 / slip 0.295)
+            idle  stable    slip   <- pred
+    idle   12236     945    3038
+  stable    1038    6455    1499
+    slip    1740      15    1315
+
+[trial] TEST event (majority vote per contact)  acc 0.638
+            idle  stable    slip   <- pred
+    idle       0       0       0
+  stable       1      48       0
+    slip      37       0      19
+
+======================================================================
+         trial  window acc 0.707  macroF1 0.622  event acc 0.638
+13 trials: slip_papercup/001, slip_pen/001, slip_pen/002, slip_pen/003, slipfinger/001, slipfinger/002, stable_papercup/001, stable_papercup/002, stable_pen/001, stable_pen/002, stable_pen/003, stablefinger/001, stablefinger/002
+[trial] gru 6435 params | train 13208 win {'idle': 6413, 'stable': 3942, 'slip': 2853} | val 6058 | test 28281
+[trial] test trials: slip_pen/003, slipfinger/002, stable_papercup/002, stable_pen/003, stablefinger/002
+  ep   0  loss 0.7983  val macroF1 0.859  *
+  ep   1  loss 0.3518  val macroF1 0.917  *
+  ep   2  loss 0.2560  val macroF1 0.947  *
+  ep   4  loss 0.1957  val macroF1 0.954  *
+  ep   5  loss 0.1727  val macroF1 0.954
+  ep  10  loss 0.1190  val macroF1 0.955  *
+  ep  11  loss 0.1035  val macroF1 0.957  *
+  ep  13  loss 0.1014  val macroF1 0.958  *
+  ep  14  loss 0.0929  val macroF1 0.959  *
+  ep  15  loss 0.0846  val macroF1 0.957
+  ep  20  loss 0.0661  val macroF1 0.952
+  ep  22  loss 0.0673  val macroF1 0.960  *
+  ep  25  loss 0.0592  val macroF1 0.959
+  ep  30  loss 0.0671  val macroF1 0.956
+[trial] best val macroF1 0.960  (41 s)
+[trial] TEST window  acc 0.936  macroF1 0.891  (F1 idle 0.985 / stable 0.908 / slip 0.781)
+            idle  stable    slip   <- pred
+    idle   15924     136     159
+  stable      95    7725    1172
+    slip      95     155    2820
+
+[trial] TEST event (majority vote per contact)  acc 0.943
+            idle  stable    slip   <- pred
+    idle       0       0       0
+  stable       0      46       3
+    slip       0       3      53
+
+======================================================================
+         trial  window acc 0.936  macroF1 0.891  event acc 0.943
+13 trials: slip_papercup/001, slip_pen/001, slip_pen/002, slip_pen/003, slipfinger/001, slipfinger/002, stable_papercup/001, stable_papercup/002, stable_pen/001, stable_pen/002, stable_pen/003, stablefinger/001, stablefinger/002
+[trial] cnn 36515 params | train 13208 win {'idle': 6413, 'stable': 3942, 'slip': 2853} | val 6058 | test 28281
+[trial] test trials: slip_pen/003, slipfinger/002, stable_papercup/002, stable_pen/003, stablefinger/002
+  ep   0  loss 0.4239  val macroF1 0.922  *
+  ep   1  loss 0.1739  val macroF1 0.930  *
+  ep   2  loss 0.1205  val macroF1 0.931  *
+  ep   3  loss 0.0994  val macroF1 0.942  *
+  ep   4  loss 0.0860  val macroF1 0.946  *
+  ep   5  loss 0.0731  val macroF1 0.940
+  ep  10  loss 0.0467  val macroF1 0.914
+  ep  15  loss 0.0386  val macroF1 0.934
+[trial] best val macroF1 0.946  (11 s)
+[trial] TEST window  acc 0.941  macroF1 0.900  (F1 idle 0.981 / stable 0.922 / slip 0.797)
+            idle  stable    slip   <- pred
+    idle   15914     127     178
+  stable     156    7958     878
+    slip     145     191    2734
+
+[trial] TEST event (majority vote per contact)  acc 0.962
+            idle  stable    slip   <- pred
+    idle       0       0       0
+  stable       0      47       2
+    slip       0       2      54
+
+======================================================================
+         trial  window acc 0.941  macroF1 0.900  event acc 0.962
+13 trials: slip_papercup/001, slip_pen/001, slip_pen/002, slip_pen/003, slipfinger/001, slipfinger/002, stable_papercup/001, stable_papercup/002, stable_pen/001, stable_pen/002, stable_pen/003, stablefinger/001, stablefinger/002
+[obj-finger] cnn 36515 params | train 14068 win {'idle': 6652, 'stable': 4912, 'slip': 2504} | val 6048 | test 24738
+[obj-finger] test trials: slipfinger/001, slipfinger/002, stablefinger/001, stablefinger/002
+  ep   0  loss 0.4303  val macroF1 0.907  *
+  ep   2  loss 0.1461  val macroF1 0.907  *
+  ep   3  loss 0.1146  val macroF1 0.924  *
+  ep   4  loss 0.0958  val macroF1 0.933  *
+  ep   5  loss 0.0893  val macroF1 0.923
+  ep   6  loss 0.0781  val macroF1 0.943  *
+  ep  10  loss 0.0634  val macroF1 0.939
+  ep  11  loss 0.0567  val macroF1 0.947  *
+  ep  15  loss 0.0452  val macroF1 0.938
+  ep  20  loss 0.0408  val macroF1 0.935
+[obj-finger] best val macroF1 0.947  (17 s)
+[obj-finger] TEST window  acc 0.919  macroF1 0.871  (F1 idle 0.982 / stable 0.835 / slip 0.796)
+            idle  stable    slip   <- pred
+    idle   15057     110     272
+  stable      38    4035     491
+    slip     140     961    3634
+
+[obj-finger] TEST event (majority vote per contact)  acc 0.830
+            idle  stable    slip   <- pred
+    idle       0       0       0
+  stable       0      33       4
+    slip       1      10      40
+
+[obj-papercup] cnn 36515 params | train 14023 win {'idle': 7339, 'stable': 4017, 'slip': 2667} | val 6040 | test 24820
+[obj-papercup] test trials: slip_papercup/001, stable_papercup/001, stable_papercup/002
+  ep   0  loss 0.4115  val macroF1 0.918  *
+  ep   1  loss 0.1939  val macroF1 0.950  *
+  ep   4  loss 0.1059  val macroF1 0.957  *
+  ep   5  loss 0.0844  val macroF1 0.952
+  ep   7  loss 0.0708  val macroF1 0.967  *
+  ep  10  loss 0.0562  val macroF1 0.928
+  ep  15  loss 0.0391  val macroF1 0.948
+[obj-papercup] best val macroF1 0.967  (14 s)
+[obj-papercup] TEST window  acc 0.760  macroF1 0.689  (F1 idle 0.983 / stable 0.595 / slip 0.490)
+            idle  stable    slip   <- pred
+    idle   11882      13     166
+  stable     161    4198    4489
+    slip      71    1058    2782
+
+[obj-papercup] TEST event (majority vote per contact)  acc 0.655
+            idle  stable    slip   <- pred
+    idle       0       0       0
+  stable       0      19      15
+    slip       0      14      36
+
+[obj-pen] cnn 36515 params | train 10029 win {'idle': 5267, 'stable': 2887, 'slip': 1875} | val 4314 | test 44602
+[obj-pen] test trials: slip_pen/001, slip_pen/002, slip_pen/003, stable_pen/001, stable_pen/002, stable_pen/003
+  ep   0  loss 0.5061  val macroF1 0.878  *
+  ep   1  loss 0.1951  val macroF1 0.898  *
+  ep   5  loss 0.0590  val macroF1 0.892
+  ep   6  loss 0.0518  val macroF1 0.901  *
+  ep   7  loss 0.0518  val macroF1 0.912  *
+  ep  10  loss 0.0347  val macroF1 0.928  *
+  ep  15  loss 0.0300  val macroF1 0.891
+  ep  20  loss 0.0242  val macroF1 0.897
+[obj-pen] best val macroF1 0.928  (12 s)
+[obj-pen] TEST window  acc 0.883  macroF1 0.809  (F1 idle 0.967 / stable 0.872 / slip 0.589)
+            idle  stable    slip   <- pred
+    idle   22228      51      63
+  stable     260   13658     734
+    slip    1145    2957    3506
+
+[obj-pen] TEST event (majority vote per contact)  acc 0.769
+            idle  stable    slip   <- pred
+    idle       0       0       0
+  stable       0      54       0
+    slip       2      29      49
+
+======================================================================
+    obj-finger  window acc 0.919  macroF1 0.871  event acc 0.830
+  obj-papercup  window acc 0.760  macroF1 0.689  event acc 0.655
+       obj-pen  window acc 0.883  macroF1 0.809  event acc 0.769
+          mean  window acc 0.854  macroF1 0.790  event acc 0.751
+13 trials: slip_papercup/001, slip_pen/001, slip_pen/002, slip_pen/003, slipfinger/001, slipfinger/002, stable_papercup/001, stable_papercup/002, stable_pen/001, stable_pen/002, stable_pen/003, stablefinger/001, stablefinger/002
+[obj-finger] logreg 195 params | train 14068 win {'idle': 6652, 'stable': 4912, 'slip': 2504} | val 6048 | test 24738
+[obj-finger] test trials: slipfinger/001, slipfinger/002, stablefinger/001, stablefinger/002
+  ep   0  loss 0.9473  val macroF1 0.708  *
+  ep   1  loss 0.7768  val macroF1 0.731  *
+  ep   2  loss 0.7280  val macroF1 0.738  *
+  ep   4  loss 0.6860  val macroF1 0.741  *
+  ep   5  loss 0.6733  val macroF1 0.738
+  ep   6  loss 0.6669  val macroF1 0.746  *
+  ep   7  loss 0.6600  val macroF1 0.748  *
+  ep  10  loss 0.6474  val macroF1 0.738
+  ep  14  loss 0.6399  val macroF1 0.750  *
+  ep  15  loss 0.6400  val macroF1 0.747
+  ep  17  loss 0.6361  val macroF1 0.756  *
+  ep  20  loss 0.6347  val macroF1 0.747
+  ep  25  loss 0.6313  val macroF1 0.751
+  ep  28  loss 0.6294  val macroF1 0.757  *
+  ep  30  loss 0.6294  val macroF1 0.755
+  ep  35  loss 0.6251  val macroF1 0.754
+  ep  36  loss 0.6268  val macroF1 0.758  *
+  ep  40  loss 0.6252  val macroF1 0.750
+  ep  45  loss 0.6243  val macroF1 0.749
+  ep  46  loss 0.6231  val macroF1 0.759  *
+  ep  50  loss 0.6219  val macroF1 0.756
+  ep  53  loss 0.6226  val macroF1 0.760  *
+  ep  55  loss 0.6206  val macroF1 0.757
+[obj-finger] best val macroF1 0.760  (11 s)
+[obj-finger] TEST window  acc 0.673  macroF1 0.553  (F1 idle 0.798 / stable 0.630 / slip 0.232)
+            idle  stable    slip   <- pred
+    idle   12717     824    1898
+  stable    1018    2977     569
+    slip    2701    1091     943
+
+[obj-finger] TEST event (majority vote per contact)  acc 0.398
+            idle  stable    slip   <- pred
+    idle       0       0       0
+  stable       7      27       3
+    slip      35       8       8
+
+[obj-papercup] logreg 195 params | train 14023 win {'idle': 7339, 'stable': 4017, 'slip': 2667} | val 6040 | test 24820
+[obj-papercup] test trials: slip_papercup/001, stable_papercup/001, stable_papercup/002
+  ep   0  loss 0.9457  val macroF1 0.674  *
+  ep   1  loss 0.7756  val macroF1 0.719  *
+  ep   2  loss 0.7290  val macroF1 0.728  *
+  ep   3  loss 0.7099  val macroF1 0.732  *
+  ep   4  loss 0.6991  val macroF1 0.735  *
+  ep   5  loss 0.6898  val macroF1 0.732
+  ep   8  loss 0.6770  val macroF1 0.745  *
+  ep  10  loss 0.6707  val macroF1 0.733
+  ep  12  loss 0.6643  val macroF1 0.749  *
+  ep  15  loss 0.6601  val macroF1 0.746
+  ep  20  loss 0.6558  val macroF1 0.749  *
+  ep  24  loss 0.6509  val macroF1 0.750  *
+  ep  25  loss 0.6529  val macroF1 0.746
+  ep  30  loss 0.6491  val macroF1 0.746
+  ep  35  loss 0.6459  val macroF1 0.745
+[obj-papercup] best val macroF1 0.750  (7 s)
+[obj-papercup] TEST window  acc 0.641  macroF1 0.592  (F1 idle 0.732 / stable 0.666 / slip 0.379)
+            idle  stable    slip   <- pred
+    idle    9438     224    2399
+  stable    2364    4555    1929
+    slip    1923      59    1929
+
+[obj-papercup] TEST event (majority vote per contact)  acc 0.560
+            idle  stable    slip   <- pred
+    idle       0       0       0
+  stable       4      23       7
+    slip      26       0      24
+
+[obj-pen] logreg 195 params | train 10029 win {'idle': 5267, 'stable': 2887, 'slip': 1875} | val 4314 | test 44602
+[obj-pen] test trials: slip_pen/001, slip_pen/002, slip_pen/003, stable_pen/001, stable_pen/002, stable_pen/003
+  ep   0  loss 1.0278  val macroF1 0.570  *
+  ep   1  loss 0.8500  val macroF1 0.628  *
+  ep   2  loss 0.7901  val macroF1 0.649  *
+  ep   3  loss 0.7619  val macroF1 0.651  *
+  ep   5  loss 0.7298  val macroF1 0.651
+  ep   6  loss 0.7235  val macroF1 0.656  *
+  ep   7  loss 0.7161  val macroF1 0.663  *
+  ep   9  loss 0.7065  val macroF1 0.672  *
+  ep  10  loss 0.7032  val macroF1 0.673  *
+  ep  13  loss 0.6948  val macroF1 0.678  *
+  ep  15  loss 0.6912  val macroF1 0.681  *
+  ep  19  loss 0.6853  val macroF1 0.682  *
+  ep  20  loss 0.6861  val macroF1 0.682  *
+  ep  22  loss 0.6847  val macroF1 0.684  *
+  ep  25  loss 0.6768  val macroF1 0.684  *
+  ep  30  loss 0.6761  val macroF1 0.687  *
+  ep  35  loss 0.6725  val macroF1 0.683
+  ep  37  loss 0.6722  val macroF1 0.695  *
+  ep  40  loss 0.6712  val macroF1 0.685
+  ep  45  loss 0.6679  val macroF1 0.679
+[obj-pen] best val macroF1 0.695  (7 s)
+[obj-pen] TEST window  acc 0.748  macroF1 0.706  (F1 idle 0.805 / stable 0.837 / slip 0.476)
+            idle  stable    slip   <- pred
+    idle   17019     953    4370
+  stable     671   11953    2028
+    slip    2251     987    4370
+
+[obj-pen] TEST event (majority vote per contact)  acc 0.806
+            idle  stable    slip   <- pred
+    idle       0       0       0
+  stable       0      54       0
+    slip      23       3      54
+
+======================================================================
+    obj-finger  window acc 0.673  macroF1 0.553  event acc 0.398
+  obj-papercup  window acc 0.641  macroF1 0.592  event acc 0.560
+       obj-pen  window acc 0.748  macroF1 0.706  event acc 0.806
+          mean  window acc 0.687  macroF1 0.617  event acc 0.588

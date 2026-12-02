@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 .venv/
+.venv-win/
 .venv_from_other_pc/
 .pytest_cache/
 
@@ -13,3 +14,6 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# GUI가 PC마다 저장하는 설정 (절대 경로가 들어감)
+settings.ini
